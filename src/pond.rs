@@ -258,9 +258,10 @@ fn count_lap_loops(length_pixels: f64) -> u32 {
     (length_pixels / LAP_PIXELS_PER_LOOP).round().max(1.0) as u32
 }
 
-/// The widest lap turn that keeps the whole fish inside the pond's short side: tighter
-/// for longer koi, and never so tight that the body covers more than its share of the
-/// circle. In the default pond this is the circle laps have always swum.
+/// The widest lap turn for a koi of this length across the pond's short side, from an
+/// estimate of how far the fish reaches past its center line: tighter for longer koi,
+/// and never so tight that the body covers more than its share of the circle. In the
+/// default pond this is the circle laps have always swum.
 pub(crate) fn calculate_lap_radius(body_length_pixels: f64, pond_size: PondSize) -> f64 {
     // Room past the center line for the fins, outline, whiskers, and a clear edge.
     const EDGE_ROOM_PIXELS: f64 = 12.0;

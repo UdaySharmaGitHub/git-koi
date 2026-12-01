@@ -115,10 +115,11 @@ pub fn render_swim_frame(
 
 /// A behavior's seamless loop in a pond of any size, colored like `render_koi`. In the
 /// default pond it draws exactly what `render_swim_frame` draws. In a pond that is not
-/// square, laps follow the day's track instead of a circle, and a longer track makes a
-/// longer loop, as [`crate::pond`] describes. The lap and any hover framing are worked
-/// out once, so drawing a whole loop through one `SwimLoop` is faster than calling
-/// `render_swim_frame` for each frame.
+/// square, laps follow the first of the day's tracks, as [`crate::pond`] draws them,
+/// that keeps the whole fish a clear pixel from every edge in every frame, or the
+/// circle when none does; a longer track makes a longer loop. The lap and any hover
+/// framing are worked out once, so drawing a whole loop through one `SwimLoop` is
+/// faster than calling `render_swim_frame` for each frame.
 pub struct SwimLoop<'a> {
     koi_development: &'a KoiDevelopment,
     koi_body: KoiBody,
@@ -139,12 +140,20 @@ impl<'a> SwimLoop<'a> {
     ) -> Self {
         let koi_anatomy = calculate_anatomy(koi_development.total_contributions);
         let body_length_pixels = koi_anatomy.body_length_pixels;
-        let lap = Lap::draw_day_tracks(koi_development, pond_size, body_length_pixels)
-            .next()
-            .unwrap_or_else(|| Lap::draw_circle(pond_size, body_length_pixels));
-        let hover_fit = match calculate_swim_pose(behavior, 0).course {
-            Course::Lap { .. } => None,
-            Course::Hover { .. } => Some(fit_hover_loop(pond_size, behavior, &koi_anatomy)),
+        let (lap, hover_fit) = match calculate_swim_pose(behavior, 0).course {
+            Course::Lap { .. } => {
+                let lap = Lap::draw_day_tracks(koi_development, pond_size, body_length_pixels)
+                    .find(|day_track| {
+                        keeps_lap_inside(day_track, behavior, &koi_anatomy, pond_size)
+                    })
+                    .unwrap_or_else(|| Lap::draw_circle(pond_size, body_length_pixels));
+                (lap, None)
+            }
+            // A hovering koi swims no lap, so its lap is never followed.
+            Course::Hover { .. } => (
+                Lap::draw_circle(pond_size, body_length_pixels),
+                Some(fit_hover_loop(pond_size, behavior, &koi_anatomy)),
+            ),
         };
         Self {
             koi_development,
@@ -186,7 +195,7 @@ impl<'a> SwimLoop<'a> {
             (Course::Hover { drift_pixels, .. }, Some(hover_fit)) => {
                 hover_fit.calculate_view_center(drift_pixels)
             }
-            _ => [0.0, 0.0],
+            _ => LAP_VIEW_CENTER,
         };
         (swim_pose, pose_center)
     }
@@ -347,6 +356,28 @@ fn scale_drift_to_room(
     }
     drift_scale.clamp(0.0, 1.0)
 }
+
+/// Whether every frame of a lapping behavior's loop on `lap` keeps the koi's drawn
+/// shape a clear pixel from every edge of the pond, checking frames in order and
+/// stopping at the first that does not. The drawn bounds can reach up to a pixel past
+/// the pixels actually painted, so a lap that clears an edge by exactly one pixel can
+/// fail.
+fn keeps_lap_inside(
+    lap: &Lap,
+    behavior: Behavior,
+    koi_anatomy: &KoiAnatomy,
+    pond_size: PondSize,
+) -> bool {
+    (0..stretched_frame_count(behavior, lap.stretch())).all(|frame_index| {
+        let swim_pose = calculate_stretched_swim_pose(behavior, frame_index, lap.stretch());
+        let drawn_bounds = measure_drawn_bounds(koi_anatomy, &swim_pose, Some(lap));
+        is_drawn_inside_pond(drawn_bounds, LAP_VIEW_CENTER, pond_size)
+    })
+}
+
+/// Where the view centers on a lapping loop: the pond's center, which laps are laid
+/// out around.
+const LAP_VIEW_CENTER: [f64; 2] = [0.0, 0.0];
 
 /// Whether every hovering frame, framed by `hover_fit`, keeps its drawn shape a clear
 /// pixel from every edge of the pond.

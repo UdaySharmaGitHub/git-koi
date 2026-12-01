@@ -13,9 +13,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--scale N` exports it at 1 through 4 pixels per native pixel instead of 2. In
   a pond that is not square the koi swims a new track each day, an oval or a
   figure-eight swum either way round, with loop-the-loops and S-wiggles; a
-  longer track makes a longer loop at the same pace. Without the options, every
-  file is drawn exactly as before. The Action takes them as the `size` and
-  `scale` inputs, and the library as `pond::PondSize`, `render::SwimLoop`,
+  longer track makes a longer loop at the same pace. A large koi whose track
+  would carry it to the pond's edge swims the next of the day's tracks that
+  keeps it inside, or circles the center (#78). Without the options, every file
+  is drawn exactly as before. The Action takes them as the `size` and `scale`
+  inputs, and the library as `pond::PondSize`, `render::SwimLoop`,
   `output::ExportScale`, and the `_scaled` encoders.
 - The Action runs on Windows runners, downloading and checking the release's
   `.zip` (#36).
