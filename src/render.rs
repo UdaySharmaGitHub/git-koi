@@ -1680,6 +1680,54 @@ mod tests {
         }
     }
 
+    /// Assert that every frame of a loop keeps the koi's drawn shape a clear pixel from
+    /// every edge of the pond.
+    fn assert_every_frame_inside(swim_loop: &SwimLoop, account_index: u64) {
+        for frame_index in 0..swim_loop.frame_count() {
+            let (swim_pose, pose_center) = swim_loop.calculate_pose_and_center(frame_index);
+            let drawn_bounds =
+                measure_drawn_bounds(&swim_loop.koi_anatomy, &swim_pose, Some(&swim_loop.lap));
+            assert!(
+                is_drawn_inside_pond(drawn_bounds, pose_center, swim_loop.pond_size),
+                "{:?} of account {account_index} leaves the {} pond at frame {frame_index}",
+                swim_loop.behavior,
+                swim_loop.pond_size
+            );
+        }
+    }
+
+    #[test]
+    fn the_largest_koi_stays_a_clear_pixel_inside_the_thinnest_ponds_and_the_default_one() {
+        const LAPPING_ACCOUNT_COUNT: u64 = 24;
+        let ponds: [PondSize; 4] = ["256x256", "400x256", "2048x256", "256x2048"]
+            .map(|pond_text| pond_text.parse().unwrap());
+        let behaviors = [
+            Behavior::Cruise,
+            Behavior::Dart,
+            Behavior::Rest,
+            Behavior::SurfaceFeeding,
+            Behavior::DeepRest,
+        ];
+        let cases = ponds.into_iter().flat_map(|pond_size| {
+            behaviors.into_iter().flat_map(move |behavior| {
+                // A hovering koi swims no track, so every account hovers alike.
+                let account_count = match calculate_swim_pose(behavior, 0).course {
+                    Course::Lap { .. } => LAPPING_ACCOUNT_COUNT,
+                    Course::Hover { .. } => 1,
+                };
+                (0..account_count).map(move |account_index| (pond_size, behavior, account_index))
+            })
+        });
+        for (pond_size, behavior, account_index) in cases {
+            let mut koi_development =
+                develop_with_contributions(crate::koi::MAX_GROWTH_CONTRIBUTIONS);
+            koi_development.identity_seed = account_index;
+            let swim_loop =
+                SwimLoop::new(&koi_development, KoiBody::default(), behavior, pond_size);
+            assert_every_frame_inside(&swim_loop, account_index);
+        }
+    }
+
     #[test]
     fn every_painted_pixel_lies_within_the_drawn_bounds_or_one_outline_pixel_beyond() {
         // Feeding is left out: its ripples and pellets are water, not fish, and keep their
