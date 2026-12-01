@@ -138,7 +138,10 @@ impl<'a> SwimLoop<'a> {
         pond_size: PondSize,
     ) -> Self {
         let koi_anatomy = calculate_anatomy(koi_development.total_contributions);
-        let lap = Lap::for_day(koi_development, pond_size, koi_anatomy.body_length_pixels);
+        let body_length_pixels = koi_anatomy.body_length_pixels;
+        let lap = Lap::draw_day_tracks(koi_development, pond_size, body_length_pixels)
+            .next()
+            .unwrap_or_else(|| Lap::draw_circle(pond_size, body_length_pixels));
         let hover_fit = match calculate_swim_pose(behavior, 0).course {
             Course::Lap { .. } => None,
             Course::Hover { .. } => Some(fit_hover_loop(pond_size, behavior, &koi_anatomy)),

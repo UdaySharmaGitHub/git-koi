@@ -4,9 +4,10 @@
 //! [`crate::render::FRAME_HEIGHT_PIXELS`] canvas. In a square pond, laps circle the
 //! center. A wider or taller pond swims a track drawn for the account and the
 //! observation date, along the pond's long side: an oval or a figure-eight, swum either
-//! way round, with loop-the-loops and S-wiggles that curl either way. Each day draws a
-//! new track, and reruns of a day draw the same one. A longer lap lasts a whole number
-//! of times as long, so the koi keeps about the same pace in every pond.
+//! way round, with loop-the-loops and S-wiggles that curl either way. Each day draws
+//! new tracks in a fixed order, and reruns of a day draw the same ones. A longer lap
+//! lasts a whole number of times as long, so the koi keeps about the same pace in every
+//! pond.
 
 use std::error::Error;
 use std::f64::consts::{PI, TAU};
@@ -187,26 +188,36 @@ enum LapPath {
 }
 
 impl Lap {
-    /// The day's lap for a koi of this length: a circle in a square pond, or the day's
-    /// track in any other.
-    pub(crate) fn for_day(
+    /// The circle a koi of this length laps around the pond's center: the widest turn
+    /// [`calculate_lap_radius`] gives, which is the lap of every square pond.
+    pub(crate) fn draw_circle(pond_size: PondSize, body_length_pixels: f64) -> Self {
+        Self::from_path(LapPath::Circle {
+            radius_pixels: calculate_lap_radius(body_length_pixels, pond_size),
+        })
+    }
+
+    /// The day's tracks for a koi of this length, in the order they are drawn from the
+    /// account and the observation date, so a day always gives the same tracks in the
+    /// same order: each layout that stays within the widest turn's reach of the pond's
+    /// center lines and keeps the koi's pace, then a plain oval. A square pond has no
+    /// tracks; its koi laps [`Self::draw_circle`]. Tracks are drawn only as they are
+    /// asked for.
+    pub(crate) fn draw_day_tracks(
         koi_development: &KoiDevelopment,
         pond_size: PondSize,
         body_length_pixels: f64,
-    ) -> Self {
-        let widest_radius = calculate_lap_radius(body_length_pixels, pond_size);
-        let path = if pond_size.width_pixels == pond_size.height_pixels {
-            LapPath::Circle {
-                radius_pixels: widest_radius,
-            }
-        } else {
-            let day_number = koi_development.observed_on.num_days_from_ce() as u64;
-            LapPath::Track(LapTrack::generate(
-                koi_development.identity_seed ^ day_number.rotate_left(32),
-                pond_size,
-                widest_radius,
-            ))
-        };
+    ) -> impl Iterator<Item = Self> {
+        let day_number = koi_development.observed_on.num_days_from_ce() as u64;
+        let seed = koi_development.identity_seed ^ day_number.rotate_left(32);
+        let widest_radius_pixels = calculate_lap_radius(body_length_pixels, pond_size);
+        (pond_size.width_pixels != pond_size.height_pixels)
+            .then(|| LapTrack::draw_day_tracks(seed, pond_size, widest_radius_pixels))
+            .into_iter()
+            .flatten()
+            .map(|lap_track| Self::from_path(LapPath::Track(lap_track)))
+    }
+
+    fn from_path(path: LapPath) -> Self {
         let length_pixels = match &path {
             LapPath::Circle { radius_pixels } => TAU * radius_pixels,
             LapPath::Track(lap_track) => lap_track.length_pixels(),
@@ -296,11 +307,15 @@ enum TrackMove {
 }
 
 impl LapTrack {
-    /// A track along the pond's long side whose widest turn is `widest_radius_pixels`,
-    /// so the koi keeps the same margin from the long sides as from the short ones.
-    /// Layouts that would leave the pond or stray from the koi's pace are drawn again;
-    /// if none fits, the track is a plain oval.
-    fn generate(seed: u64, pond_size: PondSize, widest_radius_pixels: f64) -> Self {
+    /// Tracks along the pond's long side whose widest turn is `widest_radius_pixels`, so
+    /// the koi keeps the same margin from the long sides as from the short ones, in the
+    /// order the seed draws them: each of TRACK_ATTEMPTS layouts that stays within that
+    /// reach and keeps the koi's pace, then a plain oval.
+    fn draw_day_tracks(
+        seed: u64,
+        pond_size: PondSize,
+        widest_radius_pixels: f64,
+    ) -> impl Iterator<Item = Self> {
         let mut random = SplitMix64(seed);
         let long_side_pixels = pond_size.width_pixels.max(pond_size.height_pixels);
         let half_extent_pixels = [
@@ -308,53 +323,24 @@ impl LapTrack {
                 + widest_radius_pixels,
             widest_radius_pixels,
         ];
-        let mut chosen_points = None;
-        for _ in 0..TRACK_ATTEMPTS {
-            let end_radius_pixels = random.uniform(
-                (widest_radius_pixels - END_RADIUS_SPREAD_PIXELS).max(MIN_TURN_RADIUS_PIXELS),
-                widest_radius_pixels,
-            );
-            // A figure-eight needs its lobes apart to cross between them.
-            let has_room_for_eight = half_extent_pixels[0] - end_radius_pixels > end_radius_pixels;
-            let track_layout = if random.chance(0.5) || !has_room_for_eight {
-                draw_oval(&mut random, half_extent_pixels[0], end_radius_pixels)
-            } else {
-                draw_figure_eight(&mut random, half_extent_pixels[0], end_radius_pixels)
-            };
-            let mut points = trace(&track_layout);
-            // Mirroring top to bottom swims the same layout the other way round.
-            if random.chance(0.5) {
-                for point in &mut points {
-                    point[1] = -point[1];
-                }
-            }
-            let stays_inside = points.iter().all(|point| {
-                (0..2).all(|axis_index| {
-                    point[axis_index].abs() <= half_extent_pixels[axis_index] + 0.5
-                })
-            });
-            let eased_points = ease(&points);
-            let length_pixels = measure_distances(&eased_points)[eased_points.len() - 1];
-            let pace_ratio =
-                length_pixels / (LAP_PIXELS_PER_LOOP * f64::from(count_lap_loops(length_pixels)));
-            if stays_inside && (pace_ratio - 1.0).abs() <= PACE_TOLERANCE {
-                chosen_points = Some(eased_points);
-                break;
-            }
-        }
-        let mut points = chosen_points.unwrap_or_else(|| {
+        let drawn_layouts = (0..TRACK_ATTEMPTS).filter_map(move |_| {
+            draw_checked_layout(&mut random, half_extent_pixels, widest_radius_pixels)
+        });
+        let plain_oval = std::iter::once_with(move || {
             ease(&trace(&draw_plain_oval(
                 half_extent_pixels[0],
                 widest_radius_pixels,
             )))
         });
-        // A tall pond swims the same layouts along its height.
-        if pond_size.height_pixels > pond_size.width_pixels {
-            for point in &mut points {
-                point.swap(0, 1);
+        drawn_layouts.chain(plain_oval).map(move |mut points| {
+            // A tall pond swims the same layouts along its height.
+            if pond_size.height_pixels > pond_size.width_pixels {
+                for point in &mut points {
+                    point.swap(0, 1);
+                }
             }
-        }
-        Self::from_points(points)
+            Self::from_points(points)
+        })
     }
 
     fn from_points(points: Vec<[f64; 2]>) -> Self {
@@ -383,6 +369,43 @@ impl LapTrack {
                 + (to_point[axis_index] - from_point[axis_index]) * segment_fraction
         })
     }
+}
+
+/// Draw the next layout from the seed's sequence: its end turn, then an oval or a
+/// figure-eight, then whether it is mirrored. Its eased points when its center line
+/// stays within `half_extent_pixels`, along the long side and across it, and it keeps
+/// the koi's pace; `None` otherwise.
+fn draw_checked_layout(
+    random: &mut SplitMix64,
+    half_extent_pixels: [f64; 2],
+    widest_radius_pixels: f64,
+) -> Option<Vec<[f64; 2]>> {
+    let end_radius_pixels = random.uniform(
+        (widest_radius_pixels - END_RADIUS_SPREAD_PIXELS).max(MIN_TURN_RADIUS_PIXELS),
+        widest_radius_pixels,
+    );
+    // A figure-eight needs its lobes apart to cross between them.
+    let has_room_for_eight = half_extent_pixels[0] - end_radius_pixels > end_radius_pixels;
+    let track_layout = if random.chance(0.5) || !has_room_for_eight {
+        draw_oval(random, half_extent_pixels[0], end_radius_pixels)
+    } else {
+        draw_figure_eight(random, half_extent_pixels[0], end_radius_pixels)
+    };
+    let mut points = trace(&track_layout);
+    // Mirroring top to bottom swims the same layout the other way round.
+    if random.chance(0.5) {
+        for point in &mut points {
+            point[1] = -point[1];
+        }
+    }
+    let stays_inside = points.iter().all(|point| {
+        (0..2).all(|axis_index| point[axis_index].abs() <= half_extent_pixels[axis_index] + 0.5)
+    });
+    let eased_points = ease(&points);
+    let length_pixels = measure_distances(&eased_points)[eased_points.len() - 1];
+    let pace_ratio =
+        length_pixels / (LAP_PIXELS_PER_LOOP * f64::from(count_lap_loops(length_pixels)));
+    (stays_inside && (pace_ratio - 1.0).abs() <= PACE_TOLERANCE).then_some(eased_points)
 }
 
 /// Distance along the points to each one, from zero at the first.
@@ -799,8 +822,12 @@ mod tests {
             let half_size =
                 [pond_size.width_pixels, pond_size.height_pixels].map(|side| f64::from(side) / 2.0);
             let margin = f64::from(pond_size.short_side_pixels()) / 2.0 - widest_radius;
-            for seed in 0..40 {
-                let lap_track = LapTrack::generate(seed, pond_size, widest_radius);
+            let first_day_tracks = (0..40).flat_map(|seed| {
+                LapTrack::draw_day_tracks(seed, pond_size, widest_radius)
+                    .take(3)
+                    .map(move |lap_track| (seed, lap_track))
+            });
+            for (seed, lap_track) in first_day_tracks {
                 let first = lap_track.points[0];
                 let last = lap_track.points[lap_track.points.len() - 1];
                 assert!((first[0] - last[0]).hypot(first[1] - last[1]) < 1e-9);
