@@ -192,9 +192,10 @@ impl<'a> SwimLoop<'a> {
         let swim_pose =
             calculate_stretched_swim_pose(self.behavior, frame_index, self.lap.stretch());
         let pose_center = match (swim_pose.course, &self.hover_fit) {
-            (Course::Hover { drift_pixels, .. }, Some(hover_fit)) => {
-                hover_fit.calculate_view_center(drift_pixels)
-            }
+            (Course::Hover { drift_pixels, .. }, Some(hover_fit)) => [0, 1].map(|axis_index| {
+                hover_fit.sweep_center[axis_index]
+                    - hover_fit.drift_scales[axis_index] * drift_pixels[axis_index]
+            }),
             _ => LAP_VIEW_CENTER,
         };
         (swim_pose, pose_center)
@@ -215,16 +216,6 @@ struct HoverFit {
     drift_scales: [f64; 2],
 }
 
-impl HoverFit {
-    /// The point of the pond the view centers on for a pose drifted this far: the view
-    /// moves against the drift, so the koi moves with it.
-    fn calculate_view_center(&self, drift_pixels: [f64; 2]) -> [f64; 2] {
-        [0, 1].map(|axis_index| {
-            self.sweep_center[axis_index] - self.drift_scales[axis_index] * drift_pixels[axis_index]
-        })
-    }
-}
-
 /// One hovering frame's bounds and how far its pose drifts from the hover center.
 struct HoverFrame {
     bounds: [[f64; 2]; 2],
@@ -232,14 +223,10 @@ struct HoverFrame {
 }
 
 /// Frame a hovering loop: centered on everything the koi's curves and whiskers cover
-/// across its frames, with the drift on each axis shrunk only as far as needed to keep
-/// them inside. Where that framing would still bring the koi's drawn shape, open mouth
-/// included, within a clear pixel of an edge, the center moves from that edge only as
-/// far as the drawn shape needs and the drift shrinks to the room left, so a koi that
-/// already fits keeps its framing.
+/// across its frames, where hovering koi have always been centered, then moved from an
+/// edge only as far as the koi's drawn shape, open mouth included, needs to keep a
+/// clear pixel, with the drift on each axis shrunk to the room left.
 fn fit_hover_loop(pond_size: PondSize, behavior: Behavior, koi_anatomy: &KoiAnatomy) -> HoverFit {
-    // Room for the outline, a clear pixel at the frame edge, and rounding.
-    const CURVE_FIT_MARGIN_PIXELS: f64 = 2.5;
     let swim_poses: Vec<SwimPose> = (0..frame_count(behavior))
         .map(|frame_index| calculate_swim_pose(behavior, frame_index))
         .collect();
@@ -266,25 +253,12 @@ fn fit_hover_loop(pond_size: PondSize, behavior: Behavior, koi_anatomy: &KoiAnat
         drift_scales: [1.0; 2],
     };
     for axis_index in 0..2 {
-        let [sweep_min, sweep_max] = measure_sweep(&curve_frames, axis_index);
-        let sweep_center = (sweep_min + sweep_max) / 2.0;
-        hover_fit.sweep_center[axis_index] = sweep_center;
-        hover_fit.drift_scales[axis_index] = scale_drift_to_room(
-            &curve_frames,
-            axis_index,
-            sweep_center,
-            half_pond_sides[axis_index] - CURVE_FIT_MARGIN_PIXELS,
-        );
-    }
-    if keeps_hover_frames_inside(&drawn_frames, &hover_fit, pond_size) {
-        return hover_fit;
-    }
-    for axis_index in 0..2 {
-        let [sweep_min, sweep_max] = measure_sweep(&drawn_frames, axis_index);
+        let [curve_min, curve_max] = measure_sweep(&curve_frames, axis_index);
+        let [drawn_min, drawn_max] = measure_sweep(&drawn_frames, axis_index);
         let half_room_pixels = half_pond_sides[axis_index] - EDGE_CLEARANCE_PIXELS;
-        let sweep_center = hover_fit.sweep_center[axis_index]
-            .max(sweep_max - half_room_pixels)
-            .min(sweep_min + half_room_pixels);
+        let sweep_center = ((curve_min + curve_max) / 2.0)
+            .max(drawn_max - half_room_pixels)
+            .min(drawn_min + half_room_pixels);
         hover_fit.sweep_center[axis_index] = sweep_center;
         hover_fit.drift_scales[axis_index] =
             scale_drift_to_room(&drawn_frames, axis_index, sweep_center, half_room_pixels);
@@ -378,22 +352,6 @@ fn keeps_lap_inside(
 /// Where the view centers on a lapping loop: the pond's center, which laps are laid
 /// out around.
 const LAP_VIEW_CENTER: [f64; 2] = [0.0, 0.0];
-
-/// Whether every hovering frame, framed by `hover_fit`, keeps its drawn shape a clear
-/// pixel from every edge of the pond.
-fn keeps_hover_frames_inside(
-    drawn_frames: &[HoverFrame],
-    hover_fit: &HoverFit,
-    pond_size: PondSize,
-) -> bool {
-    drawn_frames.iter().all(|drawn_frame| {
-        is_drawn_inside_pond(
-            drawn_frame.bounds,
-            hover_fit.calculate_view_center(drawn_frame.drift_pixels),
-            pond_size,
-        )
-    })
-}
 
 fn render_pose(
     pond_size: PondSize,
