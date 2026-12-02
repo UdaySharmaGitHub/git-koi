@@ -257,7 +257,7 @@ fn fit_hover_loop(pond_size: PondSize, behavior: Behavior, koi_anatomy: &KoiAnat
             drift_pixels: read_drift(swim_pose),
         })
         .collect();
-    let pond_halves = [
+    let half_pond_sides = [
         f64::from(pond_size.width_pixels()) / 2.0,
         f64::from(pond_size.height_pixels()) / 2.0,
     ];
@@ -273,7 +273,7 @@ fn fit_hover_loop(pond_size: PondSize, behavior: Behavior, koi_anatomy: &KoiAnat
             &curve_frames,
             axis_index,
             sweep_center,
-            pond_halves[axis_index] - CURVE_FIT_MARGIN_PIXELS,
+            half_pond_sides[axis_index] - CURVE_FIT_MARGIN_PIXELS,
         );
     }
     if keeps_hover_frames_inside(&drawn_frames, &hover_fit, pond_size) {
@@ -281,7 +281,7 @@ fn fit_hover_loop(pond_size: PondSize, behavior: Behavior, koi_anatomy: &KoiAnat
     }
     for axis_index in 0..2 {
         let [sweep_min, sweep_max] = measure_sweep(&drawn_frames, axis_index);
-        let half_room_pixels = pond_halves[axis_index] - EDGE_CLEARANCE_PIXELS;
+        let half_room_pixels = half_pond_sides[axis_index] - EDGE_CLEARANCE_PIXELS;
         let sweep_center = hover_fit.sweep_center[axis_index]
             .max(sweep_max - half_room_pixels)
             .min(sweep_min + half_room_pixels);
@@ -1286,7 +1286,7 @@ fn measure_drawn_bounds(
     let body_spine = build_spine(koi_anatomy, swim_pose, lap);
     let fin_curves = build_fins(&body_spine, koi_anatomy, swim_pose);
     let [mut min_corner, mut max_corner] = measure_curve_bounds(&body_spine, &fin_curves);
-    let mut reach_around = |center_point: [f64; 2], reach_pixels: f64| {
+    let mut extend_bounds_around = |center_point: [f64; 2], reach_pixels: f64| {
         for axis_index in 0..2 {
             min_corner[axis_index] =
                 min_corner[axis_index].min(center_point[axis_index] - reach_pixels);
@@ -1297,11 +1297,11 @@ fn measure_drawn_bounds(
     for whisker_point in
         calculate_whisker_points(&body_spine, koi_anatomy, swim_pose.whisker_sway_radians)
     {
-        reach_around(whisker_point, WHISKER_REACH_PIXELS);
+        extend_bounds_around(whisker_point, WHISKER_REACH_PIXELS);
     }
     if let Some(mouth_radius_pixels) = calculate_mouth_radius(&body_spine, swim_pose.mouth_opening)
     {
-        reach_around(calculate_mouth_position(&body_spine), mouth_radius_pixels);
+        extend_bounds_around(calculate_mouth_position(&body_spine), mouth_radius_pixels);
     }
     [min_corner, max_corner]
 }
