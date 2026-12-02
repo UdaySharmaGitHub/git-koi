@@ -4,10 +4,9 @@
 //! [`crate::render::FRAME_HEIGHT_PIXELS`] canvas. In a square pond, laps circle the
 //! center. A wider or taller pond swims a track drawn for the account and the
 //! observation date, along the pond's long side: an oval or a figure-eight, swum either
-//! way round, with loop-the-loops and S-wiggles that curl either way. Each day draws
-//! new tracks in a fixed order, and reruns of a day draw the same ones. A longer lap
-//! lasts a whole number of times as long, so the koi keeps about the same pace in every
-//! pond.
+//! way round, with loop-the-loops and S-wiggles that curl either way. Each day draws a
+//! new track, and reruns of a day draw the same one. A longer lap lasts a whole number
+//! of times as long, so the koi keeps about the same pace in every pond.
 
 use std::error::Error;
 use std::f64::consts::{PI, TAU};
@@ -206,15 +205,17 @@ impl Lap {
         koi_development: &KoiDevelopment,
         pond_size: PondSize,
         body_length_pixels: f64,
-    ) -> impl Iterator<Item = Self> {
+    ) -> Box<dyn Iterator<Item = Self>> {
+        if pond_size.width_pixels == pond_size.height_pixels {
+            return Box::new(std::iter::empty());
+        }
         let day_number = koi_development.observed_on.num_days_from_ce() as u64;
         let seed = koi_development.identity_seed ^ day_number.rotate_left(32);
         let widest_radius_pixels = calculate_lap_radius(body_length_pixels, pond_size);
-        (pond_size.width_pixels != pond_size.height_pixels)
-            .then(|| LapTrack::draw_day_tracks(seed, pond_size, widest_radius_pixels))
-            .into_iter()
-            .flatten()
-            .map(|lap_track| Self::from_path(LapPath::Track(lap_track)))
+        Box::new(
+            LapTrack::draw_day_tracks(seed, pond_size, widest_radius_pixels)
+                .map(|lap_track| Self::from_path(LapPath::Track(lap_track))),
+        )
     }
 
     fn from_path(path: LapPath) -> Self {
@@ -823,12 +824,10 @@ mod tests {
             let half_size =
                 [pond_size.width_pixels, pond_size.height_pixels].map(|side| f64::from(side) / 2.0);
             let margin = f64::from(pond_size.short_side_pixels()) / 2.0 - widest_radius;
-            let first_day_tracks = (0..40).flat_map(|seed| {
-                LapTrack::draw_day_tracks(seed, pond_size, widest_radius)
-                    .take(3)
-                    .map(move |lap_track| (seed, lap_track))
-            });
-            for (seed, lap_track) in first_day_tracks {
+            for seed in 0..40 {
+                let lap_track = LapTrack::draw_day_tracks(seed, pond_size, widest_radius)
+                    .next()
+                    .unwrap();
                 let first = lap_track.points[0];
                 let last = lap_track.points[lap_track.points.len() - 1];
                 assert!((first[0] - last[0]).hypot(first[1] - last[1]) < 1e-9);
