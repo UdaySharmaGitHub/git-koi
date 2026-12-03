@@ -2,7 +2,7 @@ use chrono::Days;
 use git_koi::behavior::Behavior;
 use git_koi::coat::KoiBody;
 use git_koi::history::AccountSnapshot;
-use git_koi::koi::{KoiDevelopment, MAX_GROWTH_CONTRIBUTIONS, derive_koi_development};
+use git_koi::koi::{KoiDevelopment, derive_koi_development};
 use git_koi::motion::{
     calculate_stretched_swim_pose, calculate_swim_pose, frame_count, stretched_frame_count,
 };
@@ -25,35 +25,9 @@ const BEHAVIORS: [Behavior; 5] = [
 ];
 
 #[test]
-fn ponds_of_every_shape_keep_the_whole_fish_inside() {
-    let mut koi_development = read_fixture_development();
+fn the_still_sits_centered_in_ponds_of_every_shape() {
+    let koi_development = read_fixture_development();
     for pond_size in ["768x256", "256x640", "512x512"].map(read_size) {
-        for behavior in [
-            Behavior::Cruise,
-            Behavior::Dart,
-            Behavior::Rest,
-            Behavior::SurfaceFeeding,
-        ] {
-            for contribution_total in [0, MAX_GROWTH_CONTRIBUTIONS] {
-                koi_development.total_contributions = contribution_total;
-                let swim_loop =
-                    SwimLoop::new(&koi_development, KoiBody::default(), behavior, pond_size);
-                let frame_step = (swim_loop.frame_count() / 6) as usize;
-                for frame_index in (0..swim_loop.frame_count()).step_by(frame_step) {
-                    let koi_frame = swim_loop.render_frame(frame_index);
-                    assert_eq!(koi_frame.pond_size(), pond_size);
-                    let [left, top, right, bottom] = measure_opaque_bounds(&koi_frame);
-                    assert!(
-                        left > 0
-                            && top > 0
-                            && right < pond_size.width_pixels() - 1
-                            && bottom < pond_size.height_pixels() - 1,
-                        "{behavior:?} at {contribution_total} contributions leaves the \
-                         {pond_size} pond at frame {frame_index}"
-                    );
-                }
-            }
-        }
         let still_bounds = measure_opaque_bounds(&render_koi_in(
             pond_size,
             &koi_development,

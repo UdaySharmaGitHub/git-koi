@@ -81,12 +81,14 @@ with:
 
 In a square pond the koi circles the center. In any other it swims a track drawn
 for the day along the pond's long side: an oval or a figure-eight, swum either
-way round, with loop-the-loops and S-wiggles that curl either way. A longer
-track makes a longer loop at the same pace, eight seconds per lap of about 600
-native pixels. A GIF's weight grows with its area and its length, and GitHub's
-mobile app may not play a heavy one, so a wide pond is best exported at
-`scale: 1`; the README stretches it to fit. Each side is at least 256 native
-pixels, and the area at most 2048 by 256.
+way round, with loop-the-loops and S-wiggles that curl either way. A large koi
+whose track would carry it to the pond's edge swims the next of the day's tracks
+that keeps it inside, or circles the center. A longer track makes a longer loop
+at the same pace, eight seconds per lap of about 600 native pixels. A GIF's
+weight grows with its area and its length, and GitHub's mobile app may not play
+a heavy one, so a wide pond is best exported at `scale: 1`; the README stretches
+it to fit. Each side is at least 256 native pixels, and the area at most 2048
+by 256.
 
 GitHub pauses scheduled workflows in a public repository after 60 days without
 activity such as a push. A koi that stops changing during a long quiet stretch
