@@ -2,13 +2,15 @@
 
 use std::f64::consts::{PI, TAU};
 
+use crate::coat::{KoiCoat, Print};
 use crate::motion::{Course, SwimPose};
 use crate::pond::Lap;
 
 use super::anatomy::KoiAnatomy;
-use super::curve::{CurvePoint, CurveSample, calculate_forward_direction};
-use super::frame::KoiAppearance;
-use super::shading::{OUTLINE_COLOR, adjust_saturation, calculate_dither_threshold, choose_shade};
+use super::curve::{CurvePoint, CurveSample, calculate_forward_direction, sample_curve};
+use super::head::{calculate_gill_shadow, calculate_head_width_fraction};
+use super::shading::{adjust_saturation, choose_shade};
+use super::surface::locate_surface_point;
 
 /// The spine follows the pose's course: the still pose's fixed heading and gentle bend,
 /// turned by any heading offset, or the pond's lap.
@@ -91,43 +93,60 @@ pub(super) fn build_spine(
     body_spine
 }
 
-pub(super) fn shade_body(
-    body_sample: &CurveSample,
-    pixel_position: [u32; 2],
-    koi_appearance: &KoiAppearance,
-) -> [u8; 4] {
-    let koi_anatomy = koi_appearance.koi_anatomy;
-    let body_length_pixels = koi_anatomy.body_length_pixels;
-    let lateral_fraction = body_sample.lateral_pixels / body_sample.half_width_pixels;
-    let body_paint = koi_appearance.koi_coat.select_body_paint(
-        body_sample.along_fraction,
-        lateral_fraction,
-        body_length_pixels,
-        body_sample.half_width_pixels,
-        calculate_dither_threshold(pixel_position),
-    );
+/// The spine's inner rim, drawn in the darkest shade of its paint.
+pub(super) fn is_on_spine_rim(spine_sample: &CurveSample) -> bool {
     const INNER_RIM_PIXELS: f64 = 0.8;
-    if body_sample.distance_pixels > body_sample.half_width_pixels - INNER_RIM_PIXELS {
-        return body_paint.shade_ramp[0];
+    spine_sample.distance_pixels > spine_sample.half_width_pixels - INNER_RIM_PIXELS
+}
+
+/// The spine's surface, which the head and body share, so patches cross from one to
+/// the other. It shows the patches over the ground, the glints on the patches, and a
+/// highlight where the ground has sheen.
+pub(super) fn shade_body(
+    body_spine: &[CurvePoint],
+    sample_position: [f64; 2],
+    pixel_position: [u32; 2],
+    koi_anatomy: &KoiAnatomy,
+    koi_coat: &KoiCoat,
+) -> Option<[u8; 4]> {
+    let body_sample = &sample_curve(body_spine, sample_position)?;
+    let surface_point =
+        locate_surface_point(body_sample, koi_anatomy.body_length_pixels, pixel_position);
+    let patch_paint = koi_coat.paint(Print::Patches, &surface_point);
+    let is_on_patch = patch_paint.is_some();
+    let body_paint = patch_paint
+        .or_else(|| koi_coat.paint(Print::Ground, &surface_point))
+        .expect("the ground covers every point");
+    if is_on_spine_rim(body_sample) {
+        return Some(body_paint.shade_ramp[0]);
     }
-    let eye_lateral_fraction = 0.55;
-    let eye_half_thickness_pixels = 0.8 * koi_anatomy.eye_scale;
-    let eye_half_span_fraction = 0.25 * koi_anatomy.eye_scale.sqrt();
-    if ((body_sample.along_fraction - koi_anatomy.eye_along_fraction) * body_length_pixels).abs()
-        < eye_half_thickness_pixels
-        && (lateral_fraction.abs() - eye_lateral_fraction).abs() < eye_half_span_fraction
-    {
-        return OUTLINE_COLOR;
+    if is_on_patch && let Some(glint_paint) = koi_coat.paint(Print::Glints, &surface_point) {
+        return Some(glint_paint.shade_ramp[0]);
     }
-    if let Some(glint_color) = body_paint.glint_color {
-        return glint_color;
-    }
+    let lateral_fraction = surface_point.lateral_fraction;
+    let sheen_highlight = calculate_sheen_highlight(body_sample.along_fraction, lateral_fraction);
     let surface_brightness = calculate_body_brightness(body_sample, lateral_fraction, koi_anatomy)
-        + body_paint.brightness_shift;
-    adjust_saturation(
+        + (body_paint.brightness_shift + body_paint.sheen * sheen_highlight);
+    Some(adjust_saturation(
         choose_shade(body_paint.shade_ramp, surface_brightness, pixel_position),
         body_paint.saturation,
-    )
+    ))
+}
+
+/// Where sheen catches the light: a soft glow along the back and a bright band behind
+/// the head.
+fn calculate_sheen_highlight(along_fraction: f64, lateral_fraction: f64) -> f64 {
+    const BACK_GLOW: f64 = 0.1;
+    const BAND_ALONG_FRACTION: f64 = 0.35;
+    const BAND_HALF_WIDTH_FRACTION: f64 = 0.06;
+    const BAND_BRIGHTNESS: f64 = 0.3;
+    let band_brightness = if (along_fraction - BAND_ALONG_FRACTION).abs() < BAND_HALF_WIDTH_FRACTION
+    {
+        BAND_BRIGHTNESS
+    } else {
+        0.0
+    };
+    BACK_GLOW * (1.0 - lateral_fraction.abs()) + band_brightness
 }
 
 fn calculate_body_brightness(
@@ -152,22 +171,14 @@ fn calculate_body_brightness(
     {
         surface_brightness -= dorsal_shadow;
     }
-    // The gill line sits near the back of the head's slant.
-    let gill_along_fraction = koi_anatomy.head_slant_fraction * 0.72;
-    let gill_inner_fraction = 0.3;
-    let gill_shadow = 0.22;
-    if ((body_sample.along_fraction - gill_along_fraction) * koi_anatomy.body_length_pixels).abs()
-        < 0.5
-        && lateral_fraction.abs() > gill_inner_fraction
-    {
-        surface_brightness -= gill_shadow;
-    }
+    surface_brightness -=
+        calculate_gill_shadow(body_sample.along_fraction, lateral_fraction, koi_anatomy);
     surface_brightness
 }
 
-/// The body is drawn as a chain of round segments. The head widens from a round nose
-/// along a gentle slant, so no segment outgrows the one in front of it: a steeper rise
-/// leaves a knob at the tip, and a narrow head behind a wide body leaves a pinch.
+/// The spine is drawn as a chain of round segments. The head gives the front of its
+/// width. Behind the head, the body keeps its full width to the shoulders, then tapers
+/// to the tail stalk.
 pub(super) fn calculate_body_half_width(along_fraction: f64, koi_anatomy: &KoiAnatomy) -> f64 {
     const MIN_SHOULDER_FRACTION: f64 = 0.3;
     const SHOULDER_GAP_FRACTION: f64 = 0.04;
@@ -175,9 +186,7 @@ pub(super) fn calculate_body_half_width(along_fraction: f64, koi_anatomy: &KoiAn
     const TAIL_WIDTH_FRACTION: f64 = 0.26;
     let head_slant_fraction = koi_anatomy.head_slant_fraction;
     let width_fraction = if along_fraction < head_slant_fraction {
-        let nose_width_fraction = koi_anatomy.nose_width_fraction;
-        nose_width_fraction
-            + (1.0 - nose_width_fraction) * (along_fraction / head_slant_fraction * PI / 2.0).sin()
+        calculate_head_width_fraction(along_fraction, koi_anatomy)
     } else {
         let shoulder_fraction =
             (head_slant_fraction + SHOULDER_GAP_FRACTION).max(MIN_SHOULDER_FRACTION);

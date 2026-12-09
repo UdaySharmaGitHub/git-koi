@@ -15,17 +15,21 @@
 //! Every growth level shares one native canvas the size of the [`crate::pond::PondSize`]:
 //! by default the square [`FRAME_WIDTH_PIXELS`] by [`FRAME_HEIGHT_PIXELS`], which the
 //! encoders in [`crate::output`] scale up exactly. Laps follow the [`crate::pond`]'s lap.
-//! Anatomical proportions live here; pigments, bodies, and palettes in [`crate::coat`];
-//! streak mark strengths in [`crate::markings`]; poses in [`crate::motion`].
+//! Anatomical proportions and where each of the coat's prints shows live here; pigments,
+//! bodies, palettes, and what each print looks like in [`crate::coat`]; streak mark
+//! strengths in [`crate::markings`]; poses in [`crate::motion`].
 
 mod anatomy;
 mod body;
 mod curve;
+mod eyes;
 mod fins;
 mod frame;
+mod head;
 mod mouth;
 mod passes;
 mod shading;
+mod surface;
 mod whiskers;
 
 use crate::behavior::Behavior;
@@ -281,7 +285,8 @@ fn measure_curve_and_whisker_bounds(
 ) -> [[f64; 2]; 2] {
     let body_spine = build_spine(koi_anatomy, swim_pose, None);
     let fin_curves = build_fins(&body_spine, koi_anatomy, swim_pose);
-    let [mut min_corner, mut max_corner] = measure_curve_bounds(&body_spine, &fin_curves);
+    let [mut min_corner, mut max_corner] =
+        measure_curve_bounds(body_spine.iter().chain(fin_curves.iter().flatten()));
     for whisker_point in
         calculate_whisker_points(&body_spine, koi_anatomy, swim_pose.whisker_sway_radians)
     {
@@ -373,7 +378,8 @@ fn measure_drawn_bounds(
     const WHISKER_REACH_PIXELS: f64 = 0.5;
     let body_spine = build_spine(koi_anatomy, swim_pose, lap);
     let fin_curves = build_fins(&body_spine, koi_anatomy, swim_pose);
-    let [mut min_corner, mut max_corner] = measure_curve_bounds(&body_spine, &fin_curves);
+    let [mut min_corner, mut max_corner] =
+        measure_curve_bounds(body_spine.iter().chain(fin_curves.iter().flatten()));
     let mut extend_bounds_around = |center_point: [f64; 2], reach_pixels: f64| {
         for axis_index in 0..2 {
             min_corner[axis_index] =
@@ -422,10 +428,17 @@ mod tests {
     use super::mouth::paint_mouth;
     use super::shading::OUTLINE_COLOR;
     use super::*;
+    use crate::coat::{KoiCoat, Print, SurfacePoint};
 
-    /// Paint only the mouth on an empty canvas centered on it.
-    fn paint_mouth_alone(koi_body: KoiBody, mouth_opening: f64) -> Vec<[u8; 4]> {
+    /// Paint only the mouth on an empty canvas centered on it, with the rim color the
+    /// coat paints at the nose.
+    fn paint_mouth_alone(koi_body: KoiBody, mouth_opening: f64) -> (Vec<[u8; 4]>, [u8; 4]) {
         let koi_anatomy = calculate_anatomy(1_500);
+        let koi_coat = KoiCoat::new(
+            &develop_with_contributions(1_500),
+            koi_body,
+            |along_fraction| body::calculate_body_half_width(along_fraction, &koi_anatomy),
+        );
         let body_spine = build_spine(&koi_anatomy, &STILL_POSE, None);
         let mut rgba_pixels = vec![[0; 4]; (FRAME_WIDTH_PIXELS * FRAME_HEIGHT_PIXELS) as usize];
         let mouth_position = calculate_mouth_position(&body_spine);
@@ -433,11 +446,23 @@ mod tests {
             PondSize::default(),
             &mut rgba_pixels,
             &body_spine,
-            koi_body,
+            &koi_anatomy,
+            &koi_coat,
             mouth_position,
             mouth_opening,
         );
-        rgba_pixels
+        let nose_point = SurfacePoint {
+            along_fraction: 0.0,
+            lateral_fraction: 0.0,
+            length_pixels: koi_anatomy.body_length_pixels,
+            half_width_pixels: body_spine[0].half_width_pixels,
+            dither_threshold: 0.0,
+        };
+        let rim_color = koi_coat
+            .paint(Print::GroundLight, &nose_point)
+            .unwrap()
+            .shade_ramp[0];
+        (rgba_pixels, rim_color)
     }
 
     fn center_pixel(rgba_pixels: &[[u8; 4]]) -> [u8; 4] {
@@ -454,7 +479,7 @@ mod tests {
 
     #[test]
     fn the_mouth_opens_as_a_body_colored_rim_around_a_dark_opening() {
-        assert_eq!(count_painted(&paint_mouth_alone(KoiBody::White, 0.1)), 0);
+        assert_eq!(count_painted(&paint_mouth_alone(KoiBody::White, 0.1).0), 0);
         for koi_body in [
             KoiBody::White,
             KoiBody::Black,
@@ -463,8 +488,7 @@ mod tests {
             KoiBody::Gold,
             KoiBody::Platinum,
         ] {
-            let rim_color = koi_body.select_mouth_rim_color();
-            let open_mouth = paint_mouth_alone(koi_body, 1.0);
+            let (open_mouth, rim_color) = paint_mouth_alone(koi_body, 1.0);
             assert_eq!(center_pixel(&open_mouth), OUTLINE_COLOR);
             assert!(open_mouth.contains(&rim_color), "{koi_body:?}");
             assert!(
@@ -473,8 +497,8 @@ mod tests {
                     .all(|&pixel| pixel == [0; 4] || pixel == OUTLINE_COLOR || pixel == rim_color)
             );
         }
-        let half_open = count_painted(&paint_mouth_alone(KoiBody::White, 0.5));
-        let wide_open = count_painted(&paint_mouth_alone(KoiBody::White, 1.0));
+        let half_open = count_painted(&paint_mouth_alone(KoiBody::White, 0.5).0);
+        let wide_open = count_painted(&paint_mouth_alone(KoiBody::White, 1.0).0);
         assert!(0 < half_open && half_open < wide_open);
     }
 

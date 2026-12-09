@@ -2,12 +2,13 @@
 
 use std::f64::consts::PI;
 
-use crate::coat::KoiCoat;
+use crate::coat::{KoiCoat, Print};
 use crate::motion::SwimPose;
 
 use super::anatomy::{KoiAnatomy, interpolate};
-use super::curve::{CurvePoint, CurveSample, calculate_forward_direction};
-use super::shading::{adjust_saturation, calculate_dither_threshold, choose_shade};
+use super::curve::{CurvePoint, CurveSample, calculate_forward_direction, sample_curve};
+use super::shading::{adjust_saturation, choose_shade};
+use super::surface::locate_surface_point;
 
 #[derive(Clone, Copy)]
 struct FinShape {
@@ -218,21 +219,52 @@ fn build_fin(
     fin_points
 }
 
-pub(super) fn shade_fin(
+/// The fins' color at a pixel, from the first fin in [`FIN_PAIRS`]' order that covers
+/// it.
+pub(super) fn shade_fins(
+    fin_curves: &[Vec<CurvePoint>],
+    sample_position: [f64; 2],
+    pixel_position: [u32; 2],
+    koi_coat: &KoiCoat,
+) -> Option<[u8; 4]> {
+    fin_curves.iter().find_map(|fin_curve| {
+        let fin_sample = sample_curve(fin_curve, sample_position)?;
+        Some(shade_fin(&fin_sample, fin_curve, pixel_position, koi_coat))
+    })
+}
+
+/// A fin shows the current streak's color on its rim and tip, the third language's
+/// color at its root, and the trim everywhere else.
+fn shade_fin(
     fin_sample: &CurveSample,
+    fin_curve: &[CurvePoint],
     pixel_position: [u32; 2],
     koi_coat: &KoiCoat,
 ) -> [u8; 4] {
     const FIN_RIM_PIXELS: f64 = 0.6;
     const FIN_RAY_SPACING_PIXELS: f64 = 1.8;
     const FIN_ROOT_SHADOW: f64 = 0.12;
+    const STREAK_START_FRACTION: f64 = 0.55;
+    const ROOT_TINT_FRACTION: f64 = 0.1;
+    const ROOT_TINT_LATERAL_LIMIT: f64 = 0.85;
+    let surface_point =
+        locate_surface_point(fin_sample, measure_fin_length(fin_curve), pixel_position);
     let is_on_rim = fin_sample.distance_pixels > fin_sample.half_width_pixels - FIN_RIM_PIXELS;
-    let fin_paint = koi_coat.select_fin_paint(
-        fin_sample.along_fraction,
-        fin_sample.lateral_pixels / fin_sample.half_width_pixels,
-        is_on_rim,
-        calculate_dither_threshold(pixel_position),
-    );
+    let shows_streak = is_on_rim || surface_point.along_fraction > STREAK_START_FRACTION;
+    let shows_accent = surface_point.along_fraction < ROOT_TINT_FRACTION
+        && surface_point.lateral_fraction.abs() < ROOT_TINT_LATERAL_LIMIT;
+    let fin_paint = if shows_streak
+        && let Some(streak_paint) = koi_coat.paint(Print::Streak, &surface_point)
+    {
+        streak_paint
+    } else if shows_accent && let Some(accent_paint) = koi_coat.paint(Print::Accent, &surface_point)
+    {
+        accent_paint
+    } else {
+        koi_coat
+            .paint(Print::Trim, &surface_point)
+            .expect("the trim covers every point")
+    };
     if is_on_rim {
         return adjust_saturation(fin_paint.shade_ramp[1], fin_paint.saturation);
     }
@@ -253,4 +285,11 @@ pub(super) fn shade_fin(
         ),
         fin_paint.saturation,
     )
+}
+
+/// A fin's length: [`build_fin`] lays its points out at equal steps.
+fn measure_fin_length(fin_curve: &[CurvePoint]) -> f64 {
+    let [first_position, second_position] = [fin_curve[0].position, fin_curve[1].position];
+    (second_position[0] - first_position[0]).hypot(second_position[1] - first_position[1])
+        * (fin_curve.len() - 1) as f64
 }
