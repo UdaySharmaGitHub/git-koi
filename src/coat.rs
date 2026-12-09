@@ -19,11 +19,15 @@
 //! platinum catch a metallic sheen on the bare body, never on the color patches. A koi
 //! without counted languages shows its plain body.
 //!
-//! The streak marks from [`crate::markings`] show here. The current streak fills a
-//! dithered share of the fin rims and tips with the body's streak color: gold on white,
-//! black, tea, and platinum, and red on Asagi and gold. The longest streak changes only
-//! the language colors, from dull through normal to extra bright and vivid, with black
-//! never lightening, and then gin-rin glints build on the color patches.
+//! The streak marks from [`crate::markings`] show here. The current streak's color
+//! covers a dithered share as large as the streak's strength: gold on white, black,
+//! tea, and platinum, and red on Asagi and gold. The longest streak changes only the
+//! language colors, from dull through normal to extra bright and vivid, with black
+//! never lightening, and then gin-rin glints build.
+//!
+//! The renderer asks for one [`Print`] at a time at a [`SurfacePoint`], in coordinates
+//! that name no part of the koi. Where each print shows, such as the streak color on
+//! the fin rims or the patches on the head and body, is the renderer's choice.
 
 use std::collections::BTreeMap;
 
@@ -78,7 +82,7 @@ const STREAK_GOLD_RAMP: [[u8; 4]; 3] = [
     [254, 174, 52, 255],
     [254, 231, 97, 255],
 ];
-const GLINT_COLOR: [u8; 4] = [255, 255, 255, 255];
+const GLINT_RAMP: [[u8; 4]; 1] = [[255, 255, 255, 255]];
 const ASAGI_RAMP: [[u8; 4]; 4] = [
     [38, 43, 68, 255],
     [58, 68, 102, 255],
@@ -170,10 +174,6 @@ const PATCH_COVERAGE: f64 = 0.58;
 // Spots vote with a hard step, so they carry little weight against the smooth patch
 // scores.
 const SPOT_VOTE_WEIGHT: f64 = 0.04;
-/// The third pigment tints each fin from its root to this fraction of its length.
-const FIN_ROOT_TINT_FRACTION: f64 = 0.1;
-/// Streak color fills the fin rims and each fin beyond this fraction of its length.
-const STREAK_FIN_START_FRACTION: f64 = 0.55;
 const DULL_SATURATION: f64 = 0.3;
 const VIVID_SATURATION_GAIN: f64 = 0.3;
 const DULL_DARKENING: f64 = 0.15;
@@ -211,7 +211,7 @@ impl KoiBody {
         }
     }
 
-    fn select_fin_ramp(self) -> &'static [[u8; 4]] {
+    fn select_trim_ramp(self) -> &'static [[u8; 4]] {
         match self {
             Self::White | Self::Black => &WHITE_RAMP,
             Self::Asagi => &ORANGE_RAMP,
@@ -219,40 +219,31 @@ impl KoiBody {
         }
     }
 
-    /// The mouth's rim: a light shade of the body's own color, or on the black body its
-    /// lightest shade.
-    pub(crate) fn select_mouth_rim_color(self) -> [u8; 4] {
+    /// A light shade of the body's own color, or on the black body its lightest shade.
+    fn select_ground_light_ramp(self) -> &'static [[u8; 4]] {
         let ground_ramp = self.select_ground_ramp();
-        match self {
-            Self::Black => ground_ramp[ground_ramp.len() - 1],
-            _ => ground_ramp[ground_ramp.len() - 2],
-        }
+        let shade_index = match self {
+            Self::Black => ground_ramp.len() - 1,
+            _ => ground_ramp.len() - 2,
+        };
+        &ground_ramp[shade_index..=shade_index]
     }
 
-    /// The current-streak fin color, chosen to stand out against this body's fins.
-    fn select_streak_fin_ramp(self) -> &'static [[u8; 4]] {
+    /// The current streak's color, chosen to stand out against this body's trim.
+    fn select_streak_ramp(self) -> &'static [[u8; 4]] {
         match self {
             Self::Asagi | Self::Gold => &RED_RAMP,
             Self::White | Self::Black | Self::Tea | Self::Platinum => &STREAK_GOLD_RAMP,
         }
     }
 
-    /// Gold and platinum: a soft glow along the back and a bright band behind the head.
-    fn calculate_metallic_sheen(self, along_fraction: f64, lateral_fraction: f64) -> f64 {
-        const BACK_GLOW: f64 = 0.1;
-        const BAND_ALONG_FRACTION: f64 = 0.35;
-        const BAND_HALF_WIDTH_FRACTION: f64 = 0.06;
-        const BAND_BRIGHTNESS: f64 = 0.3;
-        if !matches!(self, Self::Gold | Self::Platinum) {
-            return 0.0;
+    /// How much the bare ground catches the light: fully on gold and platinum, not at all
+    /// on the rest.
+    fn select_ground_sheen(self) -> f64 {
+        match self {
+            Self::Gold | Self::Platinum => 1.0,
+            Self::White | Self::Black | Self::Asagi | Self::Tea => 0.0,
         }
-        let band_brightness =
-            if (along_fraction - BAND_ALONG_FRACTION).abs() < BAND_HALF_WIDTH_FRACTION {
-                BAND_BRIGHTNESS
-            } else {
-                0.0
-            };
-        BACK_GLOW * (1.0 - lateral_fraction.abs()) + band_brightness
     }
 
     fn select_pigment_ramp(self, pigment: Pigment) -> &'static [[u8; 4]] {
@@ -309,15 +300,51 @@ pub(crate) struct KoiCoat {
     streak_marks: StreakMarks,
 }
 
-/// How to color one pixel of the coat.
+/// What the coat paints, named for what it is, never for the part that shows it.
+#[derive(Clone, Copy)]
+pub(crate) enum Print {
+    /// The body's own color, with the Asagi's scale net. Covers every point.
+    Ground,
+    /// One light shade of the body's own color. Covers every point.
+    GroundLight,
+    /// The language patches and the second language's spots, where the ground does not
+    /// show through.
+    Patches,
+    /// Gin-rin: the scattered scales that glint as glimmer builds.
+    Glints,
+    /// The plain color around the body: white on white and black, orange on Asagi, and
+    /// the ground on the rest. Covers every point.
+    Trim,
+    /// The current streak's color, on a dithered share as large as its strength.
+    Streak,
+    /// The third language's color, when there is one.
+    Accent,
+}
+
+/// Where a pixel lands on a part's surface, in coordinates that name no part.
+pub(crate) struct SurfacePoint {
+    /// From zero at the front of the surface to one at its end.
+    pub(crate) along_fraction: f64,
+    /// From minus one to one across the surface.
+    pub(crate) lateral_fraction: f64,
+    /// The surface's length, which sizes its scales.
+    pub(crate) length_pixels: f64,
+    /// Half the surface's width at this point, which sizes its scales.
+    pub(crate) half_width_pixels: f64,
+    /// The pixel's ordered-dither threshold, from zero through one.
+    pub(crate) dither_threshold: f64,
+}
+
+/// How to color one pixel with a print.
 pub(crate) struct CoatPaint {
     pub(crate) shade_ramp: &'static [[u8; 4]],
     /// Added to the lighting before a shade is chosen.
     pub(crate) brightness_shift: f64,
     /// Scales a shaded color's distance from its own gray; one leaves it unchanged.
     pub(crate) saturation: f64,
-    /// Replaces the shaded color, as on a glinting scale.
-    pub(crate) glint_color: Option<[u8; 4]>,
+    /// How much of a highlight the paint catches: one for a metallic ground, zero
+    /// otherwise.
+    pub(crate) sheen: f64,
 }
 
 impl CoatPaint {
@@ -326,7 +353,7 @@ impl CoatPaint {
             shade_ramp,
             brightness_shift: 0.0,
             saturation: 1.0,
-            glint_color: None,
+            sheen: 0.0,
         }
     }
 }
@@ -362,94 +389,76 @@ impl KoiCoat {
         }
     }
 
-    pub(crate) fn select_body_paint(
-        &self,
-        along_fraction: f64,
-        lateral_fraction: f64,
-        body_length_pixels: f64,
-        half_width_pixels: f64,
-        dither_threshold: f64,
-    ) -> CoatPaint {
-        let is_on_net = || {
-            is_on_scale_net(
-                along_fraction,
-                lateral_fraction,
-                body_length_pixels,
-                half_width_pixels,
-            )
+    /// The print at a point, or nothing where the print leaves the point bare.
+    pub(crate) fn paint(&self, print: Print, surface_point: &SurfacePoint) -> Option<CoatPaint> {
+        match print {
+            Print::Ground => Some(self.paint_ground(surface_point)),
+            Print::GroundLight => Some(CoatPaint::plain(self.koi_body.select_ground_light_ramp())),
+            Print::Patches => self.paint_patches(surface_point),
+            Print::Glints => self
+                .is_glinting(surface_point)
+                .then(|| CoatPaint::plain(&GLINT_RAMP)),
+            Print::Trim => Some(CoatPaint::plain(self.koi_body.select_trim_ramp())),
+            Print::Streak => (surface_point.dither_threshold
+                < self.streak_marks.streak_fin_strength)
+                .then(|| CoatPaint::plain(self.koi_body.select_streak_ramp())),
+            Print::Accent => self.paint_accent(surface_point),
+        }
+    }
+
+    fn paint_ground(&self, surface_point: &SurfacePoint) -> CoatPaint {
+        let shade_ramp: &'static [[u8; 4]] = match self.koi_body {
+            KoiBody::Asagi if is_on_scale_net(surface_point) => &ASAGI_NET_RAMP,
+            koi_body => koi_body.select_ground_ramp(),
         };
-        let Some(pigment) = self.select_body_pigment(along_fraction, lateral_fraction) else {
-            let shade_ramp: &'static [[u8; 4]] = match self.koi_body {
-                KoiBody::Asagi if is_on_net() => &ASAGI_NET_RAMP,
-                koi_body => koi_body.select_ground_ramp(),
-            };
-            return CoatPaint {
-                brightness_shift: self
-                    .koi_body
-                    .calculate_metallic_sheen(along_fraction, lateral_fraction),
-                ..CoatPaint::plain(shade_ramp)
-            };
-        };
+        CoatPaint {
+            sheen: self.koi_body.select_ground_sheen(),
+            ..CoatPaint::plain(shade_ramp)
+        }
+    }
+
+    fn paint_patches(&self, surface_point: &SurfacePoint) -> Option<CoatPaint> {
+        let pigment =
+            self.select_body_pigment(surface_point.along_fraction, surface_point.lateral_fraction)?;
         let pigment_ramp = self.koi_body.select_pigment_ramp(pigment);
         let base_pigment = self.pigment_shares.first().map(|&(pigment, _)| pigment);
         let shade_ramp: &'static [[u8; 4]] = match pigment {
             // Only the standard blue carries its dark net.
-            Pigment::Ai if pigment_ramp == BLUE_RAMP && is_on_net() => &BLUE_NET_RAMP,
-            Pigment::Ki | Pigment::Orenji if base_pigment == Some(pigment) && is_on_net() => {
+            Pigment::Ai if pigment_ramp == BLUE_RAMP && is_on_scale_net(surface_point) => {
+                &BLUE_NET_RAMP
+            }
+            Pigment::Ki | Pigment::Orenji
+                if base_pigment == Some(pigment) && is_on_scale_net(surface_point) =>
+            {
                 &pigment_ramp[..1]
             }
             _ => pigment_ramp,
         };
-        let is_glinting = self.is_glinting(
-            along_fraction,
-            lateral_fraction,
-            body_length_pixels,
-            half_width_pixels,
-        );
-        CoatPaint {
-            shade_ramp: self.develop_ramp(pigment, shade_ramp, dither_threshold),
+        Some(CoatPaint {
+            shade_ramp: self.develop_ramp(pigment, shade_ramp, surface_point.dither_threshold),
             brightness_shift: self.calculate_vibrancy_shift(pigment),
             saturation: self.calculate_vibrancy_saturation(),
-            glint_color: is_glinting.then_some(GLINT_COLOR),
-        }
+            sheen: 0.0,
+        })
     }
 
-    /// The current streak fills a dithered share of the fin rims and tips with the
-    /// body's streak color. Elsewhere, a fin-root tint is a language color, unless it
-    /// matches the plain fins and so never shows.
-    pub(crate) fn select_fin_paint(
-        &self,
-        along_fraction: f64,
-        lateral_fraction: f64,
-        is_on_rim: bool,
-        dither_threshold: f64,
-    ) -> CoatPaint {
-        if dither_threshold < self.streak_marks.streak_fin_strength
-            && (is_on_rim || along_fraction > STREAK_FIN_START_FRACTION)
-        {
-            return CoatPaint::plain(self.koi_body.select_streak_fin_ramp());
-        }
-        let plain_fin_ramp = self.koi_body.select_fin_ramp();
-        match self.pigment_shares.get(2) {
-            Some(&(tertiary_pigment, _))
-                if along_fraction < FIN_ROOT_TINT_FRACTION && lateral_fraction.abs() < 0.85 =>
-            {
-                let tint_ramp = self.develop_ramp(
-                    tertiary_pigment,
-                    self.koi_body.select_pigment_ramp(tertiary_pigment),
-                    dither_threshold,
-                );
-                if tint_ramp == plain_fin_ramp {
-                    CoatPaint::plain(tint_ramp)
-                } else {
-                    CoatPaint {
-                        saturation: self.calculate_vibrancy_saturation(),
-                        ..CoatPaint::plain(tint_ramp)
-                    }
-                }
+    /// The third pigment's color, as vivid as the language colors. A color that matches
+    /// the trim stays plain, so it never shows against it.
+    fn paint_accent(&self, surface_point: &SurfacePoint) -> Option<CoatPaint> {
+        let &(tertiary_pigment, _) = self.pigment_shares.get(2)?;
+        let tint_ramp = self.develop_ramp(
+            tertiary_pigment,
+            self.koi_body.select_pigment_ramp(tertiary_pigment),
+            surface_point.dither_threshold,
+        );
+        Some(if tint_ramp == self.koi_body.select_trim_ramp() {
+            CoatPaint::plain(tint_ramp)
+        } else {
+            CoatPaint {
+                saturation: self.calculate_vibrancy_saturation(),
+                ..CoatPaint::plain(tint_ramp)
             }
-            _ => CoatPaint::plain(plain_fin_ramp),
-        }
+        })
     }
 
     /// Dull language colors darken and vivid ones brighten, except black, which never
@@ -475,14 +484,15 @@ impl KoiCoat {
         }
     }
 
-    /// Gin-rin: scattered scales on the color patches glint, more as glimmer builds.
-    fn is_glinting(
-        &self,
-        along_fraction: f64,
-        lateral_fraction: f64,
-        body_length_pixels: f64,
-        half_width_pixels: f64,
-    ) -> bool {
+    /// Gin-rin: scattered scales glint, more as glimmer builds.
+    fn is_glinting(&self, surface_point: &SurfacePoint) -> bool {
+        let SurfacePoint {
+            along_fraction,
+            lateral_fraction,
+            length_pixels,
+            half_width_pixels,
+            ..
+        } = *surface_point;
         // Share of scales that glint at full glimmer.
         const FULL_GLINT_SHARE: f64 = 0.36;
         let glimmer_strength = self.streak_marks.glimmer_strength;
@@ -493,7 +503,7 @@ impl KoiCoat {
         // are scattered independently of the larger, continuous scale outlines.
         let scale_row = (lateral_fraction + 1.0) * half_width_pixels / 2.0;
         let scale_column =
-            along_fraction * body_length_pixels / 2.4 + scale_row.floor().rem_euclid(2.0) * 0.5;
+            along_fraction * length_pixels / 2.4 + scale_row.floor().rem_euclid(2.0) * 0.5;
         hash_lattice_point(
             self.identity_seed ^ 0x6119,
             scale_column.floor() as i64,
@@ -758,17 +768,19 @@ fn sample_spot_noise(identity_seed: u64, along_fraction: f64, lateral_fraction: 
 
 /// Offset rows of scale outlines for the Asagi body, blue patches, and the top
 /// pigment's yellow or orange patches.
-fn is_on_scale_net(
-    along_fraction: f64,
-    lateral_fraction: f64,
-    body_length_pixels: f64,
-    half_width_pixels: f64,
-) -> bool {
+fn is_on_scale_net(surface_point: &SurfacePoint) -> bool {
+    let SurfacePoint {
+        along_fraction,
+        lateral_fraction,
+        length_pixels,
+        half_width_pixels,
+        ..
+    } = *surface_point;
     // Larger cells than the independent gin-rin highlights: these form the
     // continuous outline net, rather than isolated flecks of reflected light.
     let scale_row = (lateral_fraction + 1.0) * half_width_pixels / 2.4;
     let scale_column =
-        along_fraction * body_length_pixels / 2.8 + scale_row.floor().rem_euclid(2.0) * 0.5;
+        along_fraction * length_pixels / 2.8 + scale_row.floor().rem_euclid(2.0) * 0.5;
     scale_row.fract().min(scale_column.fract()) < 0.17
 }
 

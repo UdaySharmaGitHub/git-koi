@@ -1,4 +1,5 @@
-//! One frame: the koi sampled pixel by pixel, then its mouth, whiskers, and passes.
+//! One frame: the koi's parts painted in drawing order, from the fins at the back to
+//! the passes over the whole frame.
 
 use crate::coat::{KoiBody, KoiCoat};
 use crate::koi::KoiDevelopment;
@@ -8,8 +9,9 @@ use crate::pond::{Lap, PondSize};
 use super::KoiFrame;
 use super::anatomy::KoiAnatomy;
 use super::body::{build_spine, calculate_body_half_width, shade_body};
-use super::curve::{CurvePoint, measure_curve_bounds, sample_curve};
-use super::fins::{build_fins, shade_fin};
+use super::curve::measure_curve_bounds;
+use super::eyes::{measure_eye_bounds, shade_eyes};
+use super::fins::{build_fins, shade_fins};
 use super::mouth::paint_mouth;
 use super::passes::{paint_depth, paint_feeding, paint_outline};
 use super::whiskers::{calculate_whisker_points, paint_whiskers};
@@ -35,7 +37,8 @@ pub(super) fn render_pose(
     });
     let body_spine = build_spine(koi_anatomy, swim_pose, lap);
     let fin_curves = build_fins(&body_spine, koi_anatomy, swim_pose);
-    let [min_corner, max_corner] = measure_curve_bounds(&body_spine, &fin_curves);
+    let [min_corner, max_corner] =
+        measure_curve_bounds(body_spine.iter().chain(fin_curves.iter().flatten()));
     let pose_center = match framing {
         Framing::CenterOnKoi => [
             (min_corner[0] + max_corner[0]) / 2.0,
@@ -43,42 +46,45 @@ pub(super) fn render_pose(
         ],
         Framing::At(pose_center) => pose_center,
     };
-    let koi_appearance = KoiAppearance {
-        koi_anatomy,
-        koi_coat: &koi_coat,
-    };
-    let mut rgba_pixels = Vec::with_capacity(pond_size.pixel_count());
-    for pixel_y in 0..pond_size.height_pixels() {
-        for pixel_x in 0..pond_size.width_pixels() {
-            let sample_position = [
-                f64::from(pixel_x) + 0.5 - f64::from(pond_size.width_pixels()) / 2.0
-                    + pose_center[0],
-                f64::from(pixel_y) + 0.5 - f64::from(pond_size.height_pixels()) / 2.0
-                    + pose_center[1],
-            ];
-            // Nothing outside the curves' bounds can be covered, so skip sampling it.
-            let is_inside_bounds = (0..2).all(|axis_index| {
-                (min_corner[axis_index]..=max_corner[axis_index])
-                    .contains(&sample_position[axis_index])
-            });
-            rgba_pixels.push(if is_inside_bounds {
-                sample_koi(
-                    &body_spine,
-                    &fin_curves,
-                    sample_position,
-                    [pixel_x, pixel_y],
-                    &koi_appearance,
-                )
-            } else {
-                [0; 4]
-            });
-        }
-    }
+    // The parts in drawing order, from the back: each covers what is drawn before it.
+    let mut rgba_pixels = vec![[0; 4]; pond_size.pixel_count()];
+    paint_part(
+        pond_size,
+        &mut rgba_pixels,
+        pose_center,
+        measure_curve_bounds(fin_curves.iter().flatten()),
+        |sample_position, pixel_position| {
+            shade_fins(&fin_curves, sample_position, pixel_position, &koi_coat)
+        },
+    );
+    paint_part(
+        pond_size,
+        &mut rgba_pixels,
+        pose_center,
+        measure_curve_bounds(&body_spine),
+        |sample_position, pixel_position| {
+            shade_body(
+                &body_spine,
+                sample_position,
+                pixel_position,
+                koi_anatomy,
+                &koi_coat,
+            )
+        },
+    );
+    paint_part(
+        pond_size,
+        &mut rgba_pixels,
+        pose_center,
+        measure_eye_bounds(&body_spine, koi_anatomy),
+        |sample_position, _| shade_eyes(&body_spine, sample_position, koi_anatomy),
+    );
     paint_mouth(
         pond_size,
         &mut rgba_pixels,
         &body_spine,
-        koi_body,
+        koi_anatomy,
+        &koi_coat,
         pose_center,
         swim_pose.mouth_opening,
     );
@@ -114,25 +120,34 @@ pub(super) fn render_pose(
     }
 }
 
-pub(super) struct KoiAppearance<'a> {
-    pub(super) koi_anatomy: &'a KoiAnatomy,
-    pub(super) koi_coat: &'a KoiCoat,
-}
-
-fn sample_koi(
-    body_spine: &[CurvePoint],
-    fin_curves: &[Vec<CurvePoint>],
-    sample_position: [f64; 2],
-    pixel_position: [u32; 2],
-    koi_appearance: &KoiAppearance,
-) -> [u8; 4] {
-    if let Some(body_sample) = sample_curve(body_spine, sample_position) {
-        return shade_body(&body_sample, pixel_position, koi_appearance);
-    }
-    for fin_curve in fin_curves {
-        if let Some(fin_sample) = sample_curve(fin_curve, sample_position) {
-            return shade_fin(&fin_sample, pixel_position, koi_appearance.koi_coat);
+/// Paints one part over the frame: each pixel whose center falls inside the part's
+/// bounds takes the color the part gives it there, if any.
+fn paint_part(
+    pond_size: PondSize,
+    rgba_pixels: &mut [[u8; 4]],
+    pose_center: [f64; 2],
+    [min_corner, max_corner]: [[f64; 2]; 2],
+    shade_part: impl Fn([f64; 2], [u32; 2]) -> Option<[u8; 4]>,
+) {
+    let frame_width = pond_size.width_pixels() as usize;
+    for pixel_y in 0..pond_size.height_pixels() {
+        for pixel_x in 0..pond_size.width_pixels() {
+            let sample_position = [
+                f64::from(pixel_x) + 0.5 - f64::from(pond_size.width_pixels()) / 2.0
+                    + pose_center[0],
+                f64::from(pixel_y) + 0.5 - f64::from(pond_size.height_pixels()) / 2.0
+                    + pose_center[1],
+            ];
+            // Nothing outside the part's bounds can be covered, so skip sampling it.
+            let is_inside_bounds = (0..2).all(|axis_index| {
+                (min_corner[axis_index]..=max_corner[axis_index])
+                    .contains(&sample_position[axis_index])
+            });
+            if is_inside_bounds
+                && let Some(pixel_color) = shade_part(sample_position, [pixel_x, pixel_y])
+            {
+                rgba_pixels[pixel_y as usize * frame_width + pixel_x as usize] = pixel_color;
+            }
         }
     }
-    [0; 4]
 }

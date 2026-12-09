@@ -15,14 +15,13 @@ pub(super) struct CurveSample {
     pub(super) normal_direction: [f64; 2],
 }
 
-/// The corners of the box that holds every curve, including its half widths.
-pub(super) fn measure_curve_bounds(
-    body_spine: &[CurvePoint],
-    fin_curves: &[Vec<CurvePoint>],
+/// The corners of the box that holds the curve points, including their half widths.
+pub(super) fn measure_curve_bounds<'a>(
+    curve_points: impl IntoIterator<Item = &'a CurvePoint>,
 ) -> [[f64; 2]; 2] {
     let mut min_corner = [f64::INFINITY; 2];
     let mut max_corner = [f64::NEG_INFINITY; 2];
-    for curve_point in body_spine.iter().chain(fin_curves.iter().flatten()) {
+    for curve_point in curve_points {
         for axis_index in 0..2 {
             min_corner[axis_index] = min_corner[axis_index]
                 .min(curve_point.position[axis_index] - curve_point.half_width_pixels);

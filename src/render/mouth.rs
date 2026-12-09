@@ -1,11 +1,11 @@
 //! The mouth: where it opens on the snout and how it is painted.
 
-use crate::coat::KoiBody;
+use crate::coat::{KoiCoat, Print, SurfacePoint};
 use crate::pond::PondSize;
 
-use super::anatomy::interpolate;
+use super::anatomy::{KoiAnatomy, interpolate};
 use super::curve::{CurvePoint, calculate_forward_direction};
-use super::shading::OUTLINE_COLOR;
+use super::shading::{OUTLINE_COLOR, calculate_dither_threshold};
 
 /// Where the mouth opens: on the snout's center line, just inside its front.
 pub(super) fn calculate_mouth_position(body_spine: &[CurvePoint]) -> [f64; 2] {
@@ -44,7 +44,8 @@ pub(super) fn paint_mouth(
     pond_size: PondSize,
     rgba_pixels: &mut [[u8; 4]],
     body_spine: &[CurvePoint],
-    koi_body: KoiBody,
+    koi_anatomy: &KoiAnatomy,
+    koi_coat: &KoiCoat,
     pose_center: [f64; 2],
     mouth_opening: f64,
 ) {
@@ -60,7 +61,20 @@ pub(super) fn paint_mouth(
     let mouth = [0, 1].map(|axis_index| {
         mouth_world[axis_index] - pose_center[axis_index] + frame_sizes[axis_index] / 2.0
     });
-    let rim_color = koi_body.select_mouth_rim_color();
+    // The mouth sits on the nose, so its rim shows the spine's surface there.
+    let shade_rim = |pixel_position| {
+        let nose_point = SurfacePoint {
+            along_fraction: 0.0,
+            lateral_fraction: 0.0,
+            length_pixels: koi_anatomy.body_length_pixels,
+            half_width_pixels: body_spine[0].half_width_pixels,
+            dither_threshold: calculate_dither_threshold(pixel_position),
+        };
+        koi_coat
+            .paint(Print::GroundLight, &nose_point)
+            .expect("the light ground covers every point")
+            .shade_ramp[0]
+    };
     let frame_width = pond_size.width_pixels() as usize;
     let first_y = (mouth[1] - radius_pixels).floor().max(0.0) as usize;
     let last_y =
@@ -74,7 +88,7 @@ pub(super) fn paint_mouth(
             if distance_pixels <= radius_pixels {
                 rgba_pixels[pixel_y * frame_width + pixel_x] =
                     if distance_pixels > radius_pixels - RIM_WIDTH_PIXELS {
-                        rim_color
+                        shade_rim([pixel_x as u32, pixel_y as u32])
                     } else {
                         OUTLINE_COLOR
                     };

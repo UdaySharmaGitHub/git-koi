@@ -1,0 +1,50 @@
+//! The eyes: two dark strokes on the sides of the head, placed on the spine's surface
+//! inside its rim.
+
+use super::anatomy::KoiAnatomy;
+use super::body::is_on_spine_rim;
+use super::curve::{CurvePoint, measure_curve_bounds, sample_curve};
+use super::shading::OUTLINE_COLOR;
+
+const EYE_LATERAL_FRACTION: f64 = 0.55;
+
+/// The box that holds both eyes: the stretch of the spine they sit on, with a point to
+/// spare at each end.
+pub(super) fn measure_eye_bounds(
+    body_spine: &[CurvePoint],
+    koi_anatomy: &KoiAnatomy,
+) -> [[f64; 2]; 2] {
+    let along_reach_fraction =
+        calculate_eye_half_thickness_pixels(koi_anatomy) / koi_anatomy.body_length_pixels;
+    let last_index = body_spine.len() - 1;
+    let find_index = |along_fraction: f64| along_fraction * last_index as f64;
+    let first_index = (find_index(koi_anatomy.eye_along_fraction - along_reach_fraction).floor()
+        as usize)
+        .saturating_sub(1);
+    let end_index =
+        (find_index(koi_anatomy.eye_along_fraction + along_reach_fraction).ceil() as usize + 1)
+            .min(last_index);
+    measure_curve_bounds(&body_spine[first_index..=end_index])
+}
+
+/// The eyes' color, where a pixel falls on an eye.
+pub(super) fn shade_eyes(
+    body_spine: &[CurvePoint],
+    sample_position: [f64; 2],
+    koi_anatomy: &KoiAnatomy,
+) -> Option<[u8; 4]> {
+    let spine_sample = sample_curve(body_spine, sample_position)?;
+    let eye_half_span_fraction = 0.25 * koi_anatomy.eye_scale.sqrt();
+    let lateral_fraction = spine_sample.lateral_pixels / spine_sample.half_width_pixels;
+    let is_on_eye = !is_on_spine_rim(&spine_sample)
+        && ((spine_sample.along_fraction - koi_anatomy.eye_along_fraction)
+            * koi_anatomy.body_length_pixels)
+            .abs()
+            < calculate_eye_half_thickness_pixels(koi_anatomy)
+        && (lateral_fraction.abs() - EYE_LATERAL_FRACTION).abs() < eye_half_span_fraction;
+    is_on_eye.then_some(OUTLINE_COLOR)
+}
+
+fn calculate_eye_half_thickness_pixels(koi_anatomy: &KoiAnatomy) -> f64 {
+    0.8 * koi_anatomy.eye_scale
+}
