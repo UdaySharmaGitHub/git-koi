@@ -1,13 +1,15 @@
 # Design: `action` — write a line about the day's koi into the README
 
 **Issue:** [#101](https://github.com/yalongwastaken/git-koi/issues/101)
-**Parent:** [#100 profile: show the koi in more ways](https://github.com/yalongwastaken/git-koi/issues/100)
+**Parent:**
+[#100 profile: show the koi in more ways](https://github.com/yalongwastaken/git-koi/issues/100)
 
 ---
 
 ## What the line says
 
-A single sentence placed under the koi image that tells a visitor what they are looking at and why the koi looks the way it does today:
+A single sentence placed under the koi image that tells a visitor what they are
+looking at and why the koi looks the way it does today:
 
 ```
 Cruising today · 13-week streak · 5,212 contributions
@@ -15,14 +17,15 @@ Cruising today · 13-week streak · 5,212 contributions
 
 Three facts, separated by a middle dot (`·`, U+00B7):
 
-| Segment | Source | Example |
-| --- | --- | --- |
-| **Behavior phrase** | `select_behavior(&koi_development)` | `Cruising today` |
-| **Active streak** | `koi_development.streaks.recent` (only if `RecentStreak::Current`) | `13-week streak` |
-| **Total contributions** | `koi_development.total_contributions` | `5,212 contributions` |
+| Segment                 | Source                                                             | Example               |
+| ----------------------- | ------------------------------------------------------------------ | --------------------- |
+| **Behavior phrase**     | `select_behavior(&koi_development)`                                | `Cruising today`      |
+| **Active streak**       | `koi_development.streaks.recent` (only if `RecentStreak::Current`) | `13-week streak`      |
+| **Total contributions** | `koi_development.total_contributions`                              | `5,212 contributions` |
 
-The streak segment is **omitted entirely** when there is no active current streak
-(streak ended or never started), keeping the line short and always truthful:
+The streak segment is **omitted entirely** when there is no active current
+streak (streak ended or never started), keeping the line short and always
+truthful:
 
 ```
 Deep resting today · 802 contributions
@@ -33,13 +36,13 @@ Deep resting today · 802 contributions
 The five behaviors map to present-participle phrases that read naturally in a
 one-line sentence:
 
-| `Behavior` variant | Phrase |
-| --- | --- |
-| `DeepRest` | `Deep resting today` |
-| `Rest` | `Resting today` |
-| `SurfaceFeeding` | `Surface feeding today` |
-| `Dart` | `Darting today` |
-| `Cruise` | `Cruising today` |
+| `Behavior` variant | Phrase                  |
+| ------------------ | ----------------------- |
+| `DeepRest`         | `Deep resting today`    |
+| `Rest`             | `Resting today`         |
+| `SurfaceFeeding`   | `Surface feeding today` |
+| `Dart`             | `Darting today`         |
+| `Cruise`           | `Cruising today`        |
 
 These are distinct from the existing `describe_behavior` mapping (`"deep rest"`,
 `"cruise"`, …) used in the preview HTML caption. Both can coexist.
@@ -80,6 +83,7 @@ HTML comments on their own lines, so they are invisible in the rendered README:
 
 ```markdown
 <!-- koi-line:start -->
+
 Cruising today · 13-week streak · 5,212 contributions
 <!-- koi-line:end -->
 ```
@@ -115,13 +119,13 @@ want.
 
 ### `src/main.rs` (Rust binary)
 
-| Change | Detail |
-| --- | --- |
-| New import | `use git_koi::koi::{KoiDevelopment, RecentStreak, derive_koi_development};` |
-| New function `compose_koi_line(behavior, koi_development)` | Produces the line string |
-| New helper `format_contributions(n: u64) → String` | Comma thousands separator |
-| `render_day` return type | `[(&'static str, Vec<u8>); 3]` → `[…; 4]` |
-| Fourth output file | `("koi-line.txt", format!("{line}\n").into_bytes())` |
+| Change                                                     | Detail                                                                      |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| New import                                                 | `use git_koi::koi::{KoiDevelopment, RecentStreak, derive_koi_development};` |
+| New function `compose_koi_line(behavior, koi_development)` | Produces the line string                                                    |
+| New helper `format_contributions(n: u64) → String`         | Comma thousands separator                                                   |
+| `render_day` return type                                   | `[(&'static str, Vec<u8>); 3]` → `[…; 4]`                                   |
+| Fourth output file                                         | `("koi-line.txt", format!("{line}\n").into_bytes())`                        |
 
 The line generation is intentionally in `main.rs`, not in the library. It is a
 presentational string for the CLI/Action and not part of the deterministic
@@ -129,10 +133,10 @@ rendering pipeline documented in `lib.rs`.
 
 ### `action.yml` (GitHub Action)
 
-| Change | Detail |
-| --- | --- |
-| New input `readme-path` | `default: ""` — empty means skip |
-| New step "Update the README line" | `if: inputs.readme-path != ''` |
+| Change                            | Detail                           |
+| --------------------------------- | -------------------------------- |
+| New input `readme-path`           | `default: ""` — empty means skip |
+| New step "Update the README line" | `if: inputs.readme-path != ''`   |
 
 The new step reads `koi-line.txt` from the output directory and patches the
 README in-place using `awk`, replacing everything between the markers:
@@ -207,9 +211,9 @@ Add under `## [Unreleased] → ### Added`:
 
 ## Open questions resolved
 
-| Question (from issue) | Decision |
-| --- | --- |
-| What the line says | `{behavior today} · {N-week streak ·} {contributions} contributions` |
-| Opt-in or default? | Opt-in via `readme-path` Action input |
-| Where the facts come from | Existing `render_day` pipeline, written to `koi-line.txt` |
-| Marker format | `<!-- koi-line:start -->` / `<!-- koi-line:end -->` |
+| Question (from issue)     | Decision                                                             |
+| ------------------------- | -------------------------------------------------------------------- |
+| What the line says        | `{behavior today} · {N-week streak ·} {contributions} contributions` |
+| Opt-in or default?        | Opt-in via `readme-path` Action input                                |
+| Where the facts come from | Existing `render_day` pipeline, written to `koi-line.txt`            |
+| Marker format             | `<!-- koi-line:start -->` / `<!-- koi-line:end -->`                  |

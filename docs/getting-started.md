@@ -30,15 +30,15 @@ built-in token and renders `koi.gif`, `koi.png`, and `preview.html` into `koi/`.
 The Action never commits. The workflow's last step commits `koi/koi.gif` only
 when it changed, so an unchanged koi adds no commit.
 
-| Input        | Default              | Meaning                                                   |
-| ------------ | -------------------- | --------------------------------------------------------- |
-| `login`      | The repository owner | Account whose koi to draw                                 |
-| `body`       | `white`              | `white`, `black`, `asagi`, `tea`, `gold`, or `platinum`   |
-| `size`       | `256x256`            | Pond size in native pixels, as `WIDTHxHEIGHT`             |
-| `scale`      | `2`                  | Export pixels per native pixel, `1` through `4`           |
-| `output-dir`   | `koi`                | Folder that receives `koi.gif`, `koi.png`, `preview.html`, `koi-line.txt` |
-| `readme-path`  | _(empty)_            | Path to the README to update with the koi line; leave empty to skip    |
-| `token`        | The built-in token   | Token for reading public data; keep the default                         |
+| Input         | Default              | Meaning                                                                   |
+| ------------- | -------------------- | ------------------------------------------------------------------------- |
+| `login`       | The repository owner | Account whose koi to draw                                                 |
+| `body`        | `white`              | `white`, `black`, `asagi`, `tea`, `gold`, or `platinum`                   |
+| `size`        | `256x256`            | Pond size in native pixels, as `WIDTHxHEIGHT`                             |
+| `scale`       | `2`                  | Export pixels per native pixel, `1` through `4`                           |
+| `output-dir`  | `koi`                | Folder that receives `koi.gif`, `koi.png`, `preview.html`, `koi-line.txt` |
+| `readme-path` | _(empty)_            | Path to the README to update with the koi line; leave empty to skip       |
+| `token`       | The built-in token   | Token for reading public data; keep the default                           |
 
 To change the body, edit `body` in your copy of the workflow; pushing the change
 runs the workflow and redraws the koi. If you change `output-dir`, change the
