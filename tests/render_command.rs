@@ -72,6 +72,14 @@ fn render_writes_the_days_loop_still_and_preview_as_the_renderer_draws_them() {
     assert!(!preview_html.contains("<script"));
     assert!(preview_html.contains(&koi_development.observed_on.to_string()));
     assert!(command_output.stdout.is_empty());
+
+    let koi_line = fs::read_to_string(output_directory.join("koi-line.txt")).unwrap();
+    assert!(
+        koi_line.starts_with("Resting today ·"),
+        "unexpected koi_line: {koi_line}"
+    );
+    assert!(koi_line.contains("contributions"));
+    assert!(koi_line.ends_with('\n'));
 }
 
 #[test]

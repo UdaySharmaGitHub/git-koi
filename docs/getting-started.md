@@ -36,8 +36,9 @@ when it changed, so an unchanged koi adds no commit.
 | `body`       | `white`              | `white`, `black`, `asagi`, `tea`, `gold`, or `platinum`   |
 | `size`       | `256x256`            | Pond size in native pixels, as `WIDTHxHEIGHT`             |
 | `scale`      | `2`                  | Export pixels per native pixel, `1` through `4`           |
-| `output-dir` | `koi`                | Folder that receives `koi.gif`, `koi.png`, `preview.html` |
-| `token`      | The built-in token   | Token for reading public data; keep the default           |
+| `output-dir`   | `koi`                | Folder that receives `koi.gif`, `koi.png`, `preview.html`, `koi-line.txt` |
+| `readme-path`  | _(empty)_            | Path to the README to update with the koi line; leave empty to skip    |
+| `token`        | The built-in token   | Token for reading public data; keep the default                         |
 
 To change the body, edit `body` in your copy of the workflow; pushing the change
 runs the workflow and redraws the koi. If you change `output-dir`, change the
@@ -94,6 +95,53 @@ GitHub pauses scheduled workflows in a public repository after 60 days without
 activity such as a push. A koi that stops changing during a long quiet stretch
 adds no commits, so its schedule can pause and does not resume on its own.
 Re-enable it from the Actions tab or with `gh workflow enable koi.yml`.
+
+### A Line About Today's Koi
+
+The Action can write a one-line description under the koi that tells visitors
+why it looks the way it does, such as:
+
+```
+Cruising today · 13-week streak · 5,212 contributions
+```
+
+To enable it:
+
+1. Add two marker comments to `README.md` where you want the line to appear:
+
+   ```markdown
+   <!-- koi-line:start -->
+   <!-- koi-line:end -->
+   ```
+
+   The markers are invisible when rendered. The Action replaces whatever is
+   between them on every run.
+
+2. Set `readme-path` in your workflow's `git-koi` step and add `README.md` to
+   the commit step:
+
+   ```yaml
+   - uses: yalongwastaken/git-koi@v1
+     with:
+       body: white
+       output-dir: koi
+       readme-path: README.md
+   - name: Commit the koi if it changed
+     shell: bash
+     run: |
+       git add koi/koi.gif README.md
+       if git diff --cached --quiet; then
+         echo "The koi is unchanged; nothing to commit."
+         exit 0
+       fi
+       git config user.name "github-actions[bot]"
+       git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+       git commit --quiet --message "koi: draw the day's koi"
+       git push --quiet
+   ```
+
+The line is also written to `koi-line.txt` in the output directory on every
+render, so CLI users can read it directly.
 
 ## From the Command Line
 

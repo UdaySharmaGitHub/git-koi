@@ -26,9 +26,16 @@ inputs:
     default: "2"
   output-dir:
     description:
-      Folder, relative to the workspace, that receives koi.gif, koi.png, and
-      preview.html.
+      Folder, relative to the workspace, that receives koi.gif, koi.png,
+      preview.html, and koi-line.txt.
     default: koi
+  readme-path:
+    description: >
+      Path to the README to update with one line about today's koi, relative to
+      the workspace. The file must already contain <!-- koi-line:start --> and
+      <!-- koi-line:end --> on their own lines. Leave empty (the default) to skip
+      updating the README.
+    default: ""
   token:
     description:
       Token for reading the account's public data. Keep the built-in token,
@@ -106,3 +113,17 @@ runs:
         git-koi render "$RUNNER_TEMP/koi-snapshot.json" --output-dir
         "$KOI_OUTPUT_DIR" --body "$KOI_BODY" --size "$KOI_SIZE" --scale
         "$KOI_SCALE"
+    - name: Update the README line
+      if: ${{ inputs.readme-path != '' }}
+      shell: bash
+      env:
+        KOI_README_PATH: ${{ inputs.readme-path }}
+        KOI_OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        export KOI_LINE=$(cat "$KOI_OUTPUT_DIR/koi-line.txt")
+        awk '
+          /<!-- koi-line:start -->/ { print; in_section=1; print ENVIRON["KOI_LINE"]; next }
+          /<!-- koi-line:end -->/ { in_section=0 }
+          !in_section { print }
+        ' "$KOI_README_PATH" > "$KOI_README_PATH.tmp" \
+          && mv "$KOI_README_PATH.tmp" "$KOI_README_PATH"

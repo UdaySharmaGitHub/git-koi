@@ -8,6 +8,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `git-koi render` writes `koi-line.txt` to the output directory: one line
+  describing the day's koi, such as "Cruising today · 13-week streak · 5,212
+  contributions". The streak segment is omitted when no streak is active. The
+  Action's new `readme-path` input patches that line into a README between
+  `<!-- koi-line:start -->` and `<!-- koi-line:end -->` markers; leave it empty
+  (the default) to skip the README update (#101).
 - `git-koi render --size WIDTHxHEIGHT` draws the koi in a pond of any size, each
   side at least 256 native pixels and the area at most 2048 by 256, and
   `--scale N` exports it at 1 through 4 pixels per native pixel instead of 2. In
