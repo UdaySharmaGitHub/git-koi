@@ -31,8 +31,8 @@ through yesterday (UTC), the last complete day.
 Writes to standard output, or replaces FILE only after collection succeeds.
 Requires an authenticated GitHub CLI; in GitHub Actions, set GH_TOKEN to github.token.
 Render a collected SNAPSHOT into DIR: koi.gif swims the behavior chosen for its
-observation date, koi.png is the still koi, and preview.html shows both on light and
-dark backgrounds. BODY is {body_names}.
+observation date, koi.png is the still koi, preview.html shows both on light and
+dark backgrounds, and koi-line.txt is one line describing the day's koi. BODY is {body_names}.
 The pond is {default_pond_size} native pixels unless --size gives another, each side at least
 {min_side_pixels} and its area at most {max_area_pixels} pixels, as in {max_side_pixels}x{min_side_pixels}; in a pond that is not
 square the koi swims a new track each day, and a longer track makes a longer loop. Each
@@ -268,12 +268,17 @@ fn compose_koi_line(behavior: Behavior, koi_development: &KoiDevelopment) -> Str
         Behavior::Cruise => "Cruising",
     };
     let contributions = format_contributions(koi_development.total_contributions);
+    let contributions_word = if koi_development.total_contributions == 1 {
+        "contribution"
+    } else {
+        "contributions"
+    };
     match &koi_development.streaks.recent {
         Some(RecentStreak::Current(streak_weeks)) => format!(
-            "{behavior_phrase} today · {}-week streak · {contributions} contributions",
+            "{behavior_phrase} today · {}-week streak · {contributions} {contributions_word}",
             streak_weeks.len()
         ),
-        _ => format!("{behavior_phrase} today · {contributions} contributions"),
+        _ => format!("{behavior_phrase} today · {contributions} {contributions_word}"),
     }
 }
 

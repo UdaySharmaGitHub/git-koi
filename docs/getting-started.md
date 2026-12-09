@@ -26,7 +26,8 @@ night:
 The workflow runs just after midnight UTC, so each koi shows the day that just
 ended, and again whenever the workflow file changes. Its `git-koi` step is this
 repository's Action. It collects your public activity with the workflow's
-built-in token and renders `koi.gif`, `koi.png`, and `preview.html` into `koi/`.
+built-in token and renders `koi.gif`, `koi.png`, `preview.html`, and
+`koi-line.txt` into `koi/`.
 The Action never commits. The workflow's last step commits `koi/koi.gif` only
 when it changed, so an unchanged koi adds no commit.
 
