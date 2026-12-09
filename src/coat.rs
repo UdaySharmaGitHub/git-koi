@@ -25,7 +25,7 @@
 //! language colors, from dull through normal to extra bright and vivid, with black
 //! never lightening, and then gin-rin glints build.
 //!
-//! The renderer asks for one [`Print`] at a time at a [`SurfacePoint`], in coordinates
+//! The renderer asks for one `Print` at a time at a `SurfacePoint`, in coordinates
 //! that name no part of the koi. Where each print shows, such as the streak color on
 //! the fin rims or the patches on the head and body, is the renderer's choice.
 
