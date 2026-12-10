@@ -15,21 +15,26 @@
 //! Every growth level shares one native canvas the size of the [`crate::pond::PondSize`]:
 //! by default the square [`FRAME_WIDTH_PIXELS`] by [`FRAME_HEIGHT_PIXELS`], which the
 //! encoders in [`crate::output`] scale up exactly. Laps follow the [`crate::pond`]'s lap.
-//! Anatomical proportions live here; pigments, bodies, and palettes in [`crate::coat`];
-//! streak mark strengths in [`crate::markings`]; poses in [`crate::motion`].
+//! Anatomical proportions and where each of the coat's prints shows live here; pigments,
+//! bodies, palettes, and what each print looks like in [`crate::coat`]; streak mark
+//! strengths in [`crate::markings`]; poses in [`crate::motion`].
 
 mod anatomy;
 mod body;
 mod curve;
+mod eyes;
 mod fins;
 mod frame;
+mod head;
 mod mouth;
 mod passes;
 mod shading;
+mod surface;
+mod view;
 mod whiskers;
 
 use crate::behavior::Behavior;
-use crate::coat::KoiBody;
+use crate::coat::{KoiBody, KoiCoat};
 use crate::koi::KoiDevelopment;
 use crate::motion::{
     Course, STILL_POSE, SwimPose, calculate_stretched_swim_pose, calculate_swim_pose, frame_count,
@@ -38,7 +43,7 @@ use crate::motion::{
 use crate::pond::{Lap, PondSize};
 
 use anatomy::{KoiAnatomy, calculate_anatomy};
-use body::build_spine;
+use body::{build_spine, calculate_body_half_width};
 use curve::measure_curve_bounds;
 use fins::build_fins;
 use frame::{Framing, render_pose};
@@ -97,10 +102,10 @@ pub fn render_koi_in(
     koi_body: KoiBody,
 ) -> KoiFrame {
     let koi_anatomy = calculate_anatomy(koi_development.total_contributions);
+    let koi_coat = build_coat(koi_development, koi_body, &koi_anatomy);
     render_pose(
         pond_size,
-        koi_development,
-        koi_body,
+        &koi_coat,
         &koi_anatomy,
         &STILL_POSE,
         Framing::CenterOnKoi,
@@ -131,12 +136,11 @@ pub fn render_swim_frame(
 /// default pond it draws exactly what `render_swim_frame` draws. In a pond that is not
 /// square, laps follow the first of the day's tracks, as [`crate::pond`] draws them,
 /// that keeps the whole fish a clear pixel from every edge in every frame, or the
-/// circle when none does; a longer track makes a longer loop. The lap and any hover
-/// framing are worked out once, so drawing a whole loop through one `SwimLoop` is
-/// faster than calling `render_swim_frame` for each frame.
-pub struct SwimLoop<'a> {
-    koi_development: &'a KoiDevelopment,
-    koi_body: KoiBody,
+/// circle when none does; a longer track makes a longer loop. The coat, the lap, and
+/// any hover framing are worked out once, so drawing a whole loop through one
+/// `SwimLoop` is faster than calling `render_swim_frame` for each frame.
+pub struct SwimLoop {
+    koi_coat: KoiCoat,
     behavior: Behavior,
     pond_size: PondSize,
     koi_anatomy: KoiAnatomy,
@@ -144,15 +148,16 @@ pub struct SwimLoop<'a> {
     hover_fit: Option<HoverFit>,
 }
 
-impl<'a> SwimLoop<'a> {
+impl SwimLoop {
     /// Prepare the day's loop of a behavior in a pond of the given size.
     pub fn new(
-        koi_development: &'a KoiDevelopment,
+        koi_development: &KoiDevelopment,
         koi_body: KoiBody,
         behavior: Behavior,
         pond_size: PondSize,
     ) -> Self {
         let koi_anatomy = calculate_anatomy(koi_development.total_contributions);
+        let koi_coat = build_coat(koi_development, koi_body, &koi_anatomy);
         let body_length_pixels = koi_anatomy.body_length_pixels;
         let (lap, hover_fit) = match calculate_swim_pose(behavior, 0).course {
             Course::Lap { .. } => {
@@ -170,8 +175,7 @@ impl<'a> SwimLoop<'a> {
             ),
         };
         Self {
-            koi_development,
-            koi_body,
+            koi_coat,
             behavior,
             pond_size,
             koi_anatomy,
@@ -191,8 +195,7 @@ impl<'a> SwimLoop<'a> {
         let (swim_pose, pose_center) = self.calculate_pose_and_center(frame_index);
         render_pose(
             self.pond_size,
-            self.koi_development,
-            self.koi_body,
+            &self.koi_coat,
             &self.koi_anatomy,
             &swim_pose,
             Framing::At(pose_center),
@@ -227,6 +230,18 @@ struct HoverFit {
 struct HoverFrame {
     bounds: [[f64; 2]; 2],
     drift_pixels: [f64; 2],
+}
+
+/// The coat for a development and body, with its pigment areas measured on the body
+/// this anatomy draws.
+fn build_coat(
+    koi_development: &KoiDevelopment,
+    koi_body: KoiBody,
+    koi_anatomy: &KoiAnatomy,
+) -> KoiCoat {
+    KoiCoat::new(koi_development, koi_body, |along_fraction| {
+        calculate_body_half_width(along_fraction, koi_anatomy)
+    })
 }
 
 /// Frame a hovering loop: centered on everything the koi's curves and whiskers cover
@@ -281,7 +296,8 @@ fn measure_curve_and_whisker_bounds(
 ) -> [[f64; 2]; 2] {
     let body_spine = build_spine(koi_anatomy, swim_pose, None);
     let fin_curves = build_fins(&body_spine, koi_anatomy, swim_pose);
-    let [mut min_corner, mut max_corner] = measure_curve_bounds(&body_spine, &fin_curves);
+    let [mut min_corner, mut max_corner] =
+        measure_curve_bounds(body_spine.iter().chain(fin_curves.iter().flatten()));
     for whisker_point in
         calculate_whisker_points(&body_spine, koi_anatomy, swim_pose.whisker_sway_radians)
     {
@@ -373,7 +389,8 @@ fn measure_drawn_bounds(
     const WHISKER_REACH_PIXELS: f64 = 0.5;
     let body_spine = build_spine(koi_anatomy, swim_pose, lap);
     let fin_curves = build_fins(&body_spine, koi_anatomy, swim_pose);
-    let [mut min_corner, mut max_corner] = measure_curve_bounds(&body_spine, &fin_curves);
+    let [mut min_corner, mut max_corner] =
+        measure_curve_bounds(body_spine.iter().chain(fin_curves.iter().flatten()));
     let mut extend_bounds_around = |center_point: [f64; 2], reach_pixels: f64| {
         for axis_index in 0..2 {
             min_corner[axis_index] =
@@ -420,12 +437,15 @@ const EDGE_CLEARANCE_PIXELS: f64 = 1.5;
 #[cfg(test)]
 mod tests {
     use super::mouth::paint_mouth;
-    use super::shading::OUTLINE_COLOR;
+    use super::view::FrameView;
     use super::*;
+    use crate::coat::{Print, SurfacePoint};
 
-    /// Paint only the mouth on an empty canvas centered on it.
-    fn paint_mouth_alone(koi_body: KoiBody, mouth_opening: f64) -> Vec<[u8; 4]> {
+    /// Paint only the mouth on an empty canvas centered on it, with the rim color the
+    /// coat paints at the nose.
+    fn paint_mouth_alone(koi_body: KoiBody, mouth_opening: f64) -> (Vec<[u8; 4]>, [u8; 4]) {
         let koi_anatomy = calculate_anatomy(1_500);
+        let koi_coat = build_coat(&develop_with_contributions(1_500), koi_body, &koi_anatomy);
         let body_spine = build_spine(&koi_anatomy, &STILL_POSE, None);
         let mut rgba_pixels = vec![[0; 4]; (FRAME_WIDTH_PIXELS * FRAME_HEIGHT_PIXELS) as usize];
         let mouth_position = calculate_mouth_position(&body_spine);
@@ -433,11 +453,23 @@ mod tests {
             PondSize::default(),
             &mut rgba_pixels,
             &body_spine,
-            koi_body,
-            mouth_position,
+            &koi_anatomy,
+            &koi_coat,
+            FrameView::new(PondSize::default(), mouth_position),
             mouth_opening,
         );
-        rgba_pixels
+        let nose_point = SurfacePoint {
+            along_fraction: 0.0,
+            lateral_fraction: 0.0,
+            length_pixels: koi_anatomy.body_length_pixels,
+            half_width_pixels: body_spine[0].half_width_pixels,
+            dither_threshold: 0.0,
+        };
+        let rim_color = koi_coat
+            .paint(Print::GroundLight, &nose_point)
+            .unwrap()
+            .shade_ramp[0];
+        (rgba_pixels, rim_color)
     }
 
     fn center_pixel(rgba_pixels: &[[u8; 4]]) -> [u8; 4] {
@@ -454,7 +486,7 @@ mod tests {
 
     #[test]
     fn the_mouth_opens_as_a_body_colored_rim_around_a_dark_opening() {
-        assert_eq!(count_painted(&paint_mouth_alone(KoiBody::White, 0.1)), 0);
+        assert_eq!(count_painted(&paint_mouth_alone(KoiBody::White, 0.1).0), 0);
         for koi_body in [
             KoiBody::White,
             KoiBody::Black,
@@ -463,18 +495,18 @@ mod tests {
             KoiBody::Gold,
             KoiBody::Platinum,
         ] {
-            let rim_color = koi_body.select_mouth_rim_color();
-            let open_mouth = paint_mouth_alone(koi_body, 1.0);
-            assert_eq!(center_pixel(&open_mouth), OUTLINE_COLOR);
+            let (open_mouth, rim_color) = paint_mouth_alone(koi_body, 1.0);
+            let ink = koi_body.select_colors().ink;
+            assert_eq!(center_pixel(&open_mouth), ink);
             assert!(open_mouth.contains(&rim_color), "{koi_body:?}");
             assert!(
                 open_mouth
                     .iter()
-                    .all(|&pixel| pixel == [0; 4] || pixel == OUTLINE_COLOR || pixel == rim_color)
+                    .all(|&pixel| pixel == [0; 4] || pixel == ink || pixel == rim_color)
             );
         }
-        let half_open = count_painted(&paint_mouth_alone(KoiBody::White, 0.5));
-        let wide_open = count_painted(&paint_mouth_alone(KoiBody::White, 1.0));
+        let half_open = count_painted(&paint_mouth_alone(KoiBody::White, 0.5).0);
+        let wide_open = count_painted(&paint_mouth_alone(KoiBody::White, 1.0).0);
         assert!(0 < half_open && half_open < wide_open);
     }
 
@@ -520,10 +552,7 @@ mod tests {
         let [min_corner, max_corner] =
             measure_drawn_bounds(&swim_loop.koi_anatomy, &swim_pose, Some(&swim_loop.lap));
         let pond_size = swim_loop.pond_size;
-        let pond_sides = [
-            f64::from(pond_size.width_pixels()),
-            f64::from(pond_size.height_pixels()),
-        ];
+        let frame_view = FrameView::new(pond_size, pose_center);
         let koi_frame = swim_loop.render_frame(frame_index);
         for (pixel_index, pixel_channels) in koi_frame.rgba_pixels.iter().enumerate() {
             if pixel_channels[3] == 0 {
@@ -533,10 +562,7 @@ mod tests {
                 pixel_index as u32 % pond_size.width_pixels(),
                 pixel_index as u32 / pond_size.width_pixels(),
             ];
-            let pixel_center = [0, 1].map(|axis_index| {
-                f64::from(pixel_position[axis_index]) + 0.5 - pond_sides[axis_index] / 2.0
-                    + pose_center[axis_index]
-            });
+            let pixel_center = frame_view.calculate_sample_position(pixel_position);
             assert!(
                 (0..2).all(|axis_index| {
                     min_corner[axis_index] - OUTLINE_REACH_PIXELS <= pixel_center[axis_index]
@@ -619,6 +645,42 @@ mod tests {
                 SwimLoop::new(&koi_development, KoiBody::default(), behavior, pond_size);
             for frame_index in choose_revealing_frames(&swim_loop) {
                 assert_painted_within_drawn_bounds(&swim_loop, frame_index);
+            }
+        }
+    }
+
+    #[test]
+    fn a_pixels_sample_position_lands_back_on_that_pixels_center() {
+        // Far below a pixel, and far above the rounding of positions this size.
+        const ROUNDING_TOLERANCE_PIXELS: f64 = 1e-9;
+        let wide_pond_size: PondSize = "768x256".parse().unwrap();
+        let rounding_pose_center = [60.373789215941486, -48.62621078405852];
+        let pond_sizes_and_pose_centers = [
+            (PondSize::default(), [0.0, 0.0]),
+            (PondSize::default(), rounding_pose_center),
+            (wide_pond_size, [0.0, 0.0]),
+            (wide_pond_size, rounding_pose_center),
+        ];
+        for (pond_size, pose_center) in pond_sizes_and_pose_centers {
+            let frame_view = FrameView::new(pond_size, pose_center);
+            for pixel_index in 0..pond_size.pixel_count() as u32 {
+                let pixel_position = [
+                    pixel_index % pond_size.width_pixels(),
+                    pixel_index / pond_size.width_pixels(),
+                ];
+                let frame_position = frame_view
+                    .calculate_frame_position(frame_view.calculate_sample_position(pixel_position));
+                let landing_error_pixels = [0, 1].map(|axis_index| {
+                    (frame_position[axis_index] - (f64::from(pixel_position[axis_index]) + 0.5))
+                        .abs()
+                });
+                assert!(
+                    landing_error_pixels
+                        .iter()
+                        .all(|&error_pixels| error_pixels < ROUNDING_TOLERANCE_PIXELS),
+                    "pixel {pixel_position:?} in {pond_size} centered on {pose_center:?} came back at \
+                     {frame_position:?}"
+                );
             }
         }
     }
