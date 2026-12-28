@@ -308,6 +308,10 @@ fn command_line_usage_errors_exit_two_and_help_exits_zero() {
         &[][..],
         &["collect"],
         &["collect", "--output", "x"],
+        &["collect", "--output", "-"],
+        &["collect", "octocat", "--output"],
+        &["collect", "octocat", "--output", "-", "extra"],
+        &["collect", "-", "--output", "-"],
         &["render"],
     ] {
         let command_output = run_git_koi(invalid_arguments, None);
@@ -461,6 +465,102 @@ fn an_existing_file_named_dash_stays_intact_when_output_is_dash() {
     assert_eq!(entry_names(&directory), ["-"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn file_destinations_receive_the_snapshot_and_leave_standard_output_empty() {
+    let expected = run_collect_in(
+        &fresh_directory("collect-file-baseline"),
+        "collect-file-gh",
+        &[],
+    )
+    .stdout;
+    assert!(!expected.is_empty());
+
+    // Only the exact argument - means standard output: ./- and a name that merely
+    // starts with a dash are files.
+    for (index, destination) in ["./-", "snapshot.json", "-snapshot.json"]
+        .into_iter()
+        .enumerate()
+    {
+        let directory = fresh_directory(&format!("collect-file-{index}"));
+        fs::write(directory.join(destination), "old").unwrap();
+
+        let output = run_collect_in(&directory, "collect-file-gh", &["--output", destination]);
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{destination}: {stderr}");
+        assert!(
+            output.stdout.is_empty(),
+            "{destination}: standard output must stay empty"
+        );
+        assert_eq!(stderr, "", "{destination}");
+        assert_eq!(
+            fs::read(directory.join(destination)).unwrap(),
+            expected,
+            "{destination}"
+        );
+        let file_name = Path::new(destination).file_name().unwrap();
+        assert_eq!(
+            entry_names(&directory),
+            [file_name.to_str().unwrap()],
+            "{destination}: no temporary file may be left behind"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_collection_prints_no_json_and_keeps_every_previous_file() {
+    let empty_path_directory = fresh_directory("collect-failed-empty-path");
+    // gh missing fails before any request; gh failing answers the account query and
+    // then fails, so nothing may reach standard output even after collection started.
+    for (gh_fails_midway, expected_message) in [
+        (false, "gh is not installed"),
+        (true, "gh api failed: gh: rate limited"),
+    ] {
+        for destination in [
+            &[][..],
+            &["--output", "-"],
+            &["--output", "./-"],
+            &["--output", "snapshot.json"],
+        ] {
+            let directory = fresh_directory("collect-failed-directory");
+            fs::write(directory.join("-"), "previous dash\n").unwrap();
+            fs::write(directory.join("snapshot.json"), "previous snapshot\n").unwrap();
+            let mut command = if gh_fails_midway {
+                collect_with_gh_script("collect-failed-failing-gh", FAILING_GH_SCRIPT)
+            } else {
+                let mut command = collect_with_fake_gh("collect-failed-missing-gh");
+                command.env("PATH", &empty_path_directory);
+                command
+            };
+
+            let output = command
+                .args(destination)
+                .current_dir(&directory)
+                .output()
+                .unwrap();
+
+            let context = format!("{expected_message}, {destination:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{context}: {stderr}");
+            assert!(stderr.contains(expected_message), "{context}: {stderr}");
+            assert!(output.stdout.is_empty(), "{context}: no partial JSON");
+            assert_eq!(
+                fs::read(directory.join("-")).unwrap(),
+                b"previous dash\n",
+                "{context}"
+            );
+            assert_eq!(
+                fs::read(directory.join("snapshot.json")).unwrap(),
+                b"previous snapshot\n",
+                "{context}"
+            );
+            assert_eq!(entry_names(&directory), ["-", "snapshot.json"], "{context}");
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn collection_reports_a_full_device_on_standard_output() {
@@ -531,25 +631,40 @@ fn entry_names(directory: &Path) -> Vec<String> {
 
 #[cfg(unix)]
 fn collect_with_fake_gh(directory_name: &str) -> Command {
-    use std::os::unix::fs::PermissionsExt;
+    collect_with_gh_script(directory_name, FAKE_GH_SCRIPT)
+}
 
-    // A fake gh that answers for an account created today, which has no complete day
-    // yet, so collection succeeds without a calendar to fake.
-    let fake_gh_directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(directory_name);
-    fs::create_dir_all(&fake_gh_directory).unwrap();
-    let fake_gh_path = fake_gh_directory.join("gh");
-    fs::write(
-        &fake_gh_path,
-        r#"#!/bin/sh
+/// A fake gh that answers for an account created today, which has no complete day
+/// yet, so collection succeeds without a calendar to fake.
+#[cfg(unix)]
+const FAKE_GH_SCRIPT: &str = r#"#!/bin/sh
 case "$*" in
   *contributionsCollection*) echo '{"data":{"user":{"contributionsCollection":{"contributionCalendar":{"weeks":[]}}}}}' ;;
   *repositoriesContributedTo*) echo '{"data":{"user":{"repositoriesContributedTo":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
   *repositories*) echo '{"data":{"user":{"repositories":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
   *) echo "{\"data\":{\"user\":{\"databaseId\":1,\"createdAt\":\"$(date -u +%Y-%m-%dT00:00:00Z)\"}}}" ;;
 esac
-"#,
-    )
-    .unwrap();
+"#;
+
+/// A fake gh that answers the account query and then fails the first repository
+/// query, so collection fails after it has started.
+#[cfg(unix)]
+const FAILING_GH_SCRIPT: &str = r#"#!/bin/sh
+case "$*" in
+  *repositories*) echo "gh: rate limited" >&2; exit 1 ;;
+  *) echo "{\"data\":{\"user\":{\"databaseId\":1,\"createdAt\":\"$(date -u +%Y-%m-%dT00:00:00Z)\"}}}" ;;
+esac
+"#;
+
+/// `git-koi collect` with `script` installed as `gh` at the front of `PATH`.
+#[cfg(unix)]
+fn collect_with_gh_script(directory_name: &str, script: &str) -> Command {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fake_gh_directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(directory_name);
+    fs::create_dir_all(&fake_gh_directory).unwrap();
+    let fake_gh_path = fake_gh_directory.join("gh");
+    fs::write(&fake_gh_path, script).unwrap();
     fs::set_permissions(&fake_gh_path, fs::Permissions::from_mode(0o755)).unwrap();
     let path_with_fake_gh = format!(
         "{}:{}",
