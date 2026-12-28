@@ -91,6 +91,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         [Some("collect"), Some(login)] if !login.starts_with('-') => run_collect(login, None),
+        // The exact argument - names standard output; ./- names a file called -.
+        [Some("collect"), Some(login), Some("--output"), Some("-")] if !login.starts_with('-') => {
+            run_collect(login, None)
+        }
         [Some("collect"), Some(login), Some("--output"), _] if !login.starts_with('-') => {
             run_collect(login, Some(Path::new(&program_arguments[3])))
         }

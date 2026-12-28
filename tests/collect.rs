@@ -1,11 +1,15 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use chrono::{Datelike, Days, NaiveDate, Weekday};
 use git_koi::coat::KoiBody;
 use git_koi::collect::{CollectionError, GraphqlClient, collect_account_snapshot};
+#[cfg(unix)]
+use git_koi::history::AccountSnapshot;
 use git_koi::history::{
     ContributionHistoryError, LanguageColor, calculate_language_shares, summarize_contributions,
 };
@@ -346,9 +350,7 @@ fn collection_failure_exits_one_and_keeps_the_previous_snapshot() {
 #[cfg(unix)]
 #[test]
 fn collect_replaces_only_the_requested_snapshot() {
-    use git_koi::history::AccountSnapshot;
     use std::os::unix::fs::symlink;
-    use std::path::Path;
 
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("collect-replacement");
     let _ = fs::remove_dir_all(&directory);
@@ -386,34 +388,145 @@ fn collect_replaces_only_the_requested_snapshot() {
 #[cfg(unix)]
 #[test]
 fn collection_exits_quietly_when_standard_output_closes() {
-    // Close the reader before starting collect so the write always hits a broken pipe.
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    let command_output = collect_with_fake_gh("collect-closed-stdout")
-        .stdout(writer)
-        .output()
-        .unwrap();
+    for destination in [&[][..], &["--output", "-"]] {
+        let directory = fresh_directory("collect-closed-stdout-directory");
+        // Close the reader before starting collect so the write always hits a broken pipe.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let command_output = collect_with_fake_gh("collect-closed-stdout")
+            .args(destination)
+            .current_dir(&directory)
+            .stdout(writer)
+            .output()
+            .unwrap();
+
+        assert_eq!(
+            String::from_utf8_lossy(&command_output.stderr),
+            "",
+            "a closed standard output is not an error ({destination:?})"
+        );
+        assert_eq!(command_output.status.code(), Some(0), "{destination:?}");
+        assert_eq!(
+            entry_names(&directory),
+            Vec::<String>::new(),
+            "no file may be created ({destination:?})"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dash_output_writes_exactly_what_no_output_writes_to_standard_output() {
+    let directory = fresh_directory("collect-dash-same-bytes");
+    let without_output = run_collect_in(&directory, "collect-dash-same-bytes-gh", &[]);
+    let with_dash = run_collect_in(&directory, "collect-dash-same-bytes-gh", &["--output", "-"]);
+
+    for output in [&without_output, &with_dash] {
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+    }
+    assert_eq!(with_dash.stdout, without_output.stdout);
+    assert!(with_dash.stdout.ends_with(b"}\n") && !with_dash.stdout.ends_with(b"\n\n"));
+    let snapshot: AccountSnapshot = serde_json::from_slice(&with_dash.stdout).unwrap();
+    assert_eq!(snapshot.account_id, 1);
+    assert_eq!(
+        entry_names(&directory),
+        Vec::<String>::new(),
+        "no file may be created"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_existing_file_named_dash_stays_intact_when_output_is_dash() {
+    let directory = fresh_directory("collect-dash-existing");
+    fs::write(directory.join("-"), "previous\n").unwrap();
+
+    let output = run_collect_in(&directory, "collect-dash-existing-gh", &["--output", "-"]);
 
     assert_eq!(
-        String::from_utf8_lossy(&command_output.stderr),
-        "",
-        "a closed standard output is not an error"
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(command_output.status.code(), Some(0));
+    let snapshot: AccountSnapshot = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(snapshot.account_id, 1);
+    assert_eq!(fs::read(directory.join("-")).unwrap(), b"previous\n");
+    assert_eq!(entry_names(&directory), ["-"]);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn collection_reports_a_full_device_on_standard_output() {
-    let full_device = fs::File::options().write(true).open("/dev/full").unwrap();
-    let command_output = collect_with_fake_gh("collect-full-stdout")
-        .stdout(full_device)
-        .output()
-        .unwrap();
+    for destination in [&[][..], &["--output", "-"]] {
+        let directory = fresh_directory("collect-full-stdout-directory");
+        let full_device = fs::File::options().write(true).open("/dev/full").unwrap();
+        let command_output = collect_with_fake_gh("collect-full-stdout")
+            .args(destination)
+            .current_dir(&directory)
+            .stdout(full_device)
+            .output()
+            .unwrap();
 
-    let stderr = String::from_utf8_lossy(&command_output.stderr);
-    assert_eq!(command_output.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("standard output"), "{stderr}");
+        let stderr = String::from_utf8_lossy(&command_output.stderr);
+        assert_eq!(
+            command_output.status.code(),
+            Some(1),
+            "{destination:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("standard output"),
+            "{destination:?}: {stderr}"
+        );
+        assert_eq!(
+            entry_names(&directory),
+            Vec::<String>::new(),
+            "no file may be created ({destination:?})"
+        );
+    }
+}
+
+/// An empty scratch directory under the test target directory, for a command's
+/// working directory, so a file it creates by mistake never lands in the repository.
+#[cfg(unix)]
+fn fresh_directory(directory_name: &str) -> PathBuf {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(directory_name);
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+/// Run `collect` against the fake gh from inside `directory`, with the given
+/// destination arguments such as `["--output", "-"]`.
+#[cfg(unix)]
+fn run_collect_in(
+    directory: &Path,
+    gh_directory_name: &str,
+    destination: &[&str],
+) -> std::process::Output {
+    collect_with_fake_gh(gh_directory_name)
+        .args(destination)
+        .current_dir(directory)
+        .output()
+        .unwrap()
+}
+
+/// The sorted names of everything in `directory`, which shows stray files and
+/// leftover temporary files.
+#[cfg(unix)]
+fn entry_names(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
 }
 
 #[cfg(unix)]
