@@ -321,6 +321,9 @@ fn command_line_usage_errors_exit_two_and_help_exits_zero() {
     let help_output = run_git_koi(&["--help"], None);
     assert_eq!(help_output.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&help_output.stdout).contains("GH_TOKEN"));
+    let help_text = String::from_utf8_lossy(&help_output.stdout);
+    assert!(help_text.contains("--output -"), "{help_text}");
+    assert!(help_text.contains("--output ./-"), "{help_text}");
 }
 
 #[test]

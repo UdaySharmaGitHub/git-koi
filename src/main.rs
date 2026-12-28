@@ -30,7 +30,8 @@ fn build_usage_text() -> String {
 Collect LOGIN's public GitHub snapshot as JSON through `gh api`: public owned and
 contributed repositories, and daily contributions from the account's creation
 through yesterday (UTC), the last complete day.
-Writes to standard output, or replaces FILE only after collection succeeds.
+Writes to standard output, or replaces FILE only after collection succeeds. Only the
+exact argument `--output -` means standard output; `--output ./-` writes a file named -.
 Requires an authenticated GitHub CLI; in GitHub Actions, set GH_TOKEN to github.token.
 Render a collected SNAPSHOT into DIR: koi.gif swims the behavior chosen for its
 observation date, koi.png is the still koi, preview.html shows both on light and
@@ -44,6 +45,7 @@ wide pond, try --size 768x256 --scale 1.
 The options may come in any order. The files are replaced only after all of them are written.
 Render prints nothing on success; errors go to stderr and exit 1; invalid usage exits 2.
 Examples: git-koi collect octocat --output snapshot.json
+          git-koi collect octocat --output - | head -c 200
           git-koi render snapshot.json --output-dir koi --body asagi
           git-koi render snapshot.json --output-dir koi --size 768x256 --scale 1",
         default_pond_size = PondSize::default(),

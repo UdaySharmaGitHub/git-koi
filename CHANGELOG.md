@@ -6,6 +6,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `git-koi collect LOGIN --output -` now writes the snapshot to standard output,
+  as `git-koi collect LOGIN` does. Through 1.1.1 it replaced a file named `-`
+  and wrote nothing to standard output. A script that meant to write that file
+  can give `--output ./-`, which names the file `-` in the current directory on
+  every version (#148).
+
 ## [1.1.1] - 2026-12-27
 
 ### Fixed
