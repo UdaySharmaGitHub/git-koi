@@ -6,6 +6,15 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a new body or behavior no longer breaks the library's callers,
+  after one migration. `coat::KoiBody` and `behavior::Behavior` are
+  non-exhaustive, so a `match` on either needs a fallback arm, and their `ALL`
+  lists are slices, so a loop over one yields references: write
+  `for &body in KoiBody::ALL`. The names, their order, and the refusal of
+  unknown names are unchanged (#173).
+
 ## [1.1.1] - 2026-12-27
 
 ### Fixed

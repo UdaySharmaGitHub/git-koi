@@ -247,6 +247,31 @@ passing a `pond::PondSize`, then render each of its `frame_count()` frames with
 `output::encode_gif_scaled` and `output::encode_png_scaled` at an
 `output::ExportScale`.
 
+A later release may add a body or a behavior. A `match` on `coat::KoiBody` or
+`behavior::Behavior` therefore needs a fallback arm, and each type's `ALL` is a
+slice of whatever the release has, which yields references:
+
+```rust
+use git_koi::coat::KoiBody;
+
+fn describe(body: KoiBody) -> &'static str {
+    match body {
+        KoiBody::Gold | KoiBody::Platinum => "metallic",
+        KoiBody::Asagi => "scaled",
+        _ => "plain, or newer than this program",
+    }
+}
+
+fn main() {
+    for &body in KoiBody::ALL {
+        println!("{body}: {}", describe(body));
+    }
+}
+```
+
+The fallback is only for values the library returns. Reading a name it does not
+know, such as `"purple".parse::<KoiBody>()`, is still an error.
+
 To collect in-process instead of reading a file, call
 `collect::collect_account_snapshot` with `collect::GhCli` and today's UTC date.
 Everything after collection is deterministic and performs no I/O, so the same

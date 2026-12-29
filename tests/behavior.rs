@@ -162,7 +162,7 @@ fn quiet_days_change_behavior_only_at_the_thresholds_and_nothing_else() {
 #[test]
 fn every_behavior_reads_back_from_the_name_it_writes() {
     // A name two behaviors shared would read back as the first of them.
-    for behavior in Behavior::ALL {
+    for &behavior in Behavior::ALL {
         assert_eq!(behavior.to_string().parse(), Ok(behavior));
     }
     assert_eq!(

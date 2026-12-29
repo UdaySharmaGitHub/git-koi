@@ -406,6 +406,7 @@ const PLATINUM_COLORS: BodyColors = BodyColors {
 /// pigments in its own palette, and a pigment that would match the ground swaps to one
 /// that stays visible.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum KoiBody {
     /// Shiro: white.
     #[default]
@@ -424,7 +425,7 @@ pub enum KoiBody {
 
 impl KoiBody {
     /// Every body, in the order declared.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: &'static [Self] = &[
         Self::White,
         Self::Black,
         Self::Asagi,
@@ -467,7 +468,8 @@ impl FromStr for KoiBody {
 
     fn from_str(body_name: &str) -> Result<Self, Self::Err> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|koi_body| koi_body.to_string() == body_name)
             .ok_or_else(|| KoiBodyError::Unknown(body_name.to_owned()))
     }
@@ -1088,7 +1090,7 @@ mod tests {
             serde_json::from_str(include_str!("../tests/fixtures/account-with-history.json"))
                 .unwrap();
         let mut development = derive_koi_development(&snapshot).unwrap();
-        for koi_body in KoiBody::ALL {
+        for &koi_body in KoiBody::ALL {
             for language_color in ["#f34b7d", "#3572a5"] {
                 development.language_shares = [("language".to_owned(), 1.0)].into();
                 development.language_colors = [(
@@ -1128,7 +1130,7 @@ mod tests {
         let mut saw_distinct_accent = false;
         for _ in 0..ranked_colors.len() {
             let koi_development = develop_dull_language_colors(ranked_colors);
-            for koi_body in KoiBody::ALL {
+            for &koi_body in KoiBody::ALL {
                 let koi_coat = KoiCoat::new(&koi_development, koi_body, |_| {
                     developed_point.half_width_pixels
                 });
@@ -1153,9 +1155,14 @@ mod tests {
     }
 
     #[test]
+    fn the_list_holds_every_body_once() {
+        assert_all_lists!(KoiBody: White, Black, Asagi, Tea, Gold, Platinum);
+    }
+
+    #[test]
     fn every_body_reads_back_from_the_name_it_writes() {
         // A name two bodies shared would read back as the first of them.
-        for koi_body in KoiBody::ALL {
+        for &koi_body in KoiBody::ALL {
             assert_eq!(koi_body.to_string().parse(), Ok(koi_body));
         }
         assert_eq!(

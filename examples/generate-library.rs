@@ -140,7 +140,7 @@ fn generate_library(output_directory: &Path) -> Result<(), Box<dyn Error>> {
     write_overviews(output_directory, "overview", &mix_frames)?;
     let body_mix_description = apply_language_mix(&mut koi_development, BODY_MIX)?;
     let mut body_frames = Vec::new();
-    for koi_body in KoiBody::ALL {
+    for &koi_body in KoiBody::ALL {
         index_markdown.push_str(&format!(
             "## {} Body\n\n{body_mix_description}.\n\n",
             capitalize(&koi_body.to_string())
@@ -182,7 +182,7 @@ fn generate_library(output_directory: &Path) -> Result<(), Box<dyn Error>> {
         ("marked", 208, Some(RecentSample::Current { weeks: 13 })),
     ] {
         set_streaks(&mut koi_development, longest_week_count, recent_sample);
-        for koi_body in KoiBody::ALL {
+        for &koi_body in KoiBody::ALL {
             marking_frames.push(render_sample(
                 output_directory,
                 &koi_development,
