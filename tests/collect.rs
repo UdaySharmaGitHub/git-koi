@@ -441,6 +441,11 @@ fn a_dash_output_writes_exactly_what_no_output_writes_to_standard_output() {
     assert!(with_dash.stdout.ends_with(b"}\n") && !with_dash.stdout.ends_with(b"\n\n"));
     let snapshot: AccountSnapshot = serde_json::from_slice(&with_dash.stdout).unwrap();
     assert_eq!(snapshot.account_id, 1);
+    // The fake's fixed day, not the day the test runs on, is what makes the bytes of
+    // two separate runs equal.
+    let contribution_history = snapshot.contribution_history.unwrap();
+    assert_eq!(contribution_history.observed_on, date("2025-01-01"));
+    assert_eq!(contribution_history.days.len(), 1);
     assert_eq!(
         entry_names(&directory),
         Vec::<String>::new(),
@@ -637,15 +642,18 @@ fn collect_with_fake_gh(directory_name: &str) -> Command {
     collect_with_gh_script(directory_name, FAKE_GH_SCRIPT)
 }
 
-/// A fake gh that answers for an account created today, which has no complete day
-/// yet, so collection succeeds without a calendar to fake.
+/// A fake gh for an account created on a fixed day whose calendar holds only that day.
+/// The collector takes the observation date from the last day GitHub reports, so the
+/// snapshot is the same on every day the test runs, across UTC midnight too. Every
+/// calendar window answers with the same day; the windows that start after it drop it
+/// as outside their range, as the collector does with any day it did not ask for.
 #[cfg(unix)]
 const FAKE_GH_SCRIPT: &str = r#"#!/bin/sh
 case "$*" in
-  *contributionsCollection*) echo '{"data":{"user":{"contributionsCollection":{"contributionCalendar":{"weeks":[]}}}}}' ;;
+  *contributionsCollection*) echo '{"data":{"user":{"contributionsCollection":{"contributionCalendar":{"weeks":[{"contributionDays":[{"date":"2025-01-01","contributionCount":3}]}]}}}}}' ;;
   *repositoriesContributedTo*) echo '{"data":{"user":{"repositoriesContributedTo":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
   *repositories*) echo '{"data":{"user":{"repositories":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
-  *) echo "{\"data\":{\"user\":{\"databaseId\":1,\"createdAt\":\"$(date -u +%Y-%m-%dT00:00:00Z)\"}}}" ;;
+  *) echo '{"data":{"user":{"databaseId":1,"createdAt":"2025-01-01T08:00:00Z"}}}' ;;
 esac
 "#;
 
@@ -655,7 +663,7 @@ esac
 const FAILING_GH_SCRIPT: &str = r#"#!/bin/sh
 case "$*" in
   *repositories*) echo "gh: rate limited" >&2; exit 1 ;;
-  *) echo "{\"data\":{\"user\":{\"databaseId\":1,\"createdAt\":\"$(date -u +%Y-%m-%dT00:00:00Z)\"}}}" ;;
+  *) echo '{"data":{"user":{"databaseId":1,"createdAt":"2025-01-01T08:00:00Z"}}}' ;;
 esac
 "#;
 
