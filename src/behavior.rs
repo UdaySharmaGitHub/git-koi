@@ -8,6 +8,7 @@ use crate::koi::{KoiDevelopment, RecentActivity};
 
 /// One movement per run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Behavior {
     /// Sits low in the water, blue-tinted, barely moving.
     DeepRest,
@@ -23,7 +24,7 @@ pub enum Behavior {
 
 impl Behavior {
     /// Every behavior, in the order declared.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: &'static [Self] = &[
         Self::DeepRest,
         Self::Rest,
         Self::SurfaceFeeding,
@@ -52,7 +53,8 @@ impl FromStr for Behavior {
 
     fn from_str(behavior_name: &str) -> Result<Self, Self::Err> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|behavior| behavior.to_string() == behavior_name)
             .ok_or_else(|| BehaviorError::Unknown(behavior_name.to_owned()))
     }
@@ -159,4 +161,14 @@ fn is_finished_busy_week(recent_activity: &RecentActivity) -> bool {
     finished_week.len() == DAYS_PER_WEEK
         && compared_weeks.len() >= DART_MIN_COMPLETE_WEEKS
         && matching_week_count * DART_WEEK_SHARE_DENOMINATOR <= compared_weeks.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_holds_every_behavior_once() {
+        assert_all_lists!(Behavior: DeepRest, Rest, SurfaceFeeding, Dart, Cruise);
+    }
 }

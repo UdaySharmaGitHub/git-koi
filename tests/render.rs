@@ -163,7 +163,7 @@ fn young_koi_show_pale_pigments_until_full_color() {
 
 #[test]
 fn every_body_keeps_each_pigment_visible() {
-    for koi_body in KoiBody::ALL {
+    for &koi_body in KoiBody::ALL {
         let plain_frame = render_koi(
             &develop_with_languages(FULL_COLOR_CONTRIBUTIONS, &[]),
             koi_body,
@@ -213,7 +213,7 @@ fn bodies_change_colors_but_not_shape() {
     let white_frame = render_koi(&koi_development, KoiBody::default());
     assert_eq!(white_frame, render_koi(&koi_development, KoiBody::White));
     let mut distinct_images = BTreeSet::new();
-    for koi_body in KoiBody::ALL {
+    for &koi_body in KoiBody::ALL {
         let koi_frame = render_koi(&koi_development, koi_body);
         for (white_pixel, body_pixel) in white_frame
             .as_rgba_bytes()
@@ -234,7 +234,7 @@ fn streak_fins_show_on_every_body() {
     let mut streaking_development =
         develop_with_languages(FULL_COLOR_CONTRIBUTIONS, FOUR_LANGUAGE_MIX);
     streaking_development.streaks.recent = Some(RecentStreak::Current(build_weeks(13)));
-    for koi_body in KoiBody::ALL {
+    for &koi_body in KoiBody::ALL {
         let unmarked_frame = render_koi(&unmarked_development, koi_body);
         let streaking_frame = render_koi(&streaking_development, koi_body);
         let pixel_pairs: Vec<_> = unmarked_frame
@@ -347,7 +347,7 @@ fn growth_slows_and_keeps_the_whole_fish_inside_a_transparent_frame() {
 #[test]
 fn swimming_keeps_the_whole_fish_inside_the_frame() {
     let mut koi_development = develop_with_languages(0, FOUR_LANGUAGE_MIX);
-    for behavior in Behavior::ALL {
+    for &behavior in Behavior::ALL {
         for contribution_total in [0, 1_500, ADULT_CONTRIBUTIONS, MAX_GROWTH_CONTRIBUTIONS] {
             koi_development.total_contributions = contribution_total;
             for frame_index in (0..frame_count(behavior)).step_by(10) {

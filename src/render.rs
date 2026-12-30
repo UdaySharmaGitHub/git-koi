@@ -487,7 +487,7 @@ mod tests {
     #[test]
     fn the_mouth_opens_as_a_body_colored_rim_around_a_dark_opening() {
         assert_eq!(count_painted(&paint_mouth_alone(KoiBody::White, 0.1).0), 0);
-        for koi_body in KoiBody::ALL {
+        for &koi_body in KoiBody::ALL {
             let (open_mouth, rim_color) = paint_mouth_alone(koi_body, 1.0);
             let ink = koi_body.select_colors().ink;
             assert_eq!(center_pixel(&open_mouth), ink);
@@ -600,7 +600,7 @@ mod tests {
         let cases = ponds
             .into_iter()
             .flat_map(|(pond_size, lapping_account_count)| {
-                Behavior::ALL.into_iter().flat_map(move |behavior| {
+                Behavior::ALL.iter().flat_map(move |&behavior| {
                     // A hovering koi swims no track, so every account hovers alike.
                     let account_count = match calculate_swim_pose(behavior, 0).course {
                         Course::Lap { .. } => lapping_account_count,

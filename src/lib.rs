@@ -20,6 +20,17 @@
 //! Action. Breaking changes to this API bump the major version.
 #![warn(missing_docs)]
 
+// The match has no `_` arm, so forgetting a new variant is a compile error.
+#[cfg(test)]
+macro_rules! assert_all_lists {
+    ($listed_type:ident: $($variant:ident),+) => {{
+        let _ = |value: $listed_type| match value {
+            $($listed_type::$variant => {})+
+        };
+        assert_eq!($listed_type::ALL, [$($listed_type::$variant),+]);
+    }};
+}
+
 pub mod behavior;
 pub mod coat;
 pub mod collect;
