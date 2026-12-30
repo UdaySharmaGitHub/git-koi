@@ -197,24 +197,24 @@ describes both. The options may come in any order.
 repositories it has contributed to, GitHub's color for each language, and its
 daily contributions from the account's creation through the last complete UTC
 day. It writes the snapshot to standard output, or with `--output FILE` replaces
-the file only after collection succeeds. The exact argument `-` means standard
-output, so `--output -` is the same as leaving `--output` out; to write a file
-named `-`, give `--output ./-`. In GitHub Actions, `GH_TOKEN` set to the
-workflow's token is enough. `render` draws everything in memory first and
+the file only after collection succeeds. In GitHub Actions, `GH_TOKEN` set to
+the workflow's token is enough. `render` draws everything in memory first and
 replaces the files only after all of them are written, so a run that fails while
 drawing or writing keeps the previous files; a run that succeeds prints nothing.
 Both print errors to standard error and exit 1; invalid usage exits 2.
 `git-koi --help` prints the full usage and `git-koi --version` the version.
 `collect` exits quietly if standard output closes early, as with `head`.
 
-```sh
-git-koi collect octocat --output - | head -c 200   # standard output
-git-koi collect octocat --output ./-               # the file named -
-```
+Check `git-koi --version` before you rely on `--output -`. Through 1.1.1, it
+replaced a file named `-` and wrote nothing to standard output. Later releases
+read the exact argument `-` as standard output, so `--output -` is the same as
+leaving `--output` out. To write a file named `-` on every version, give
+`--output ./-`, which a script that relied on the old behavior should now do.
 
-Through 1.1.1, `--output -` replaced a file named `-` and wrote nothing to
-standard output. A script that meant to write that file should use
-`--output ./-`, which names the same file on every version.
+```sh
+git-koi collect octocat --output - | head -c 200   # standard output; later than 1.1.1
+git-koi collect octocat --output ./-               # the file named -; every version
+```
 
 ## As a Library
 
